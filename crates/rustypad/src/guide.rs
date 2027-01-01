@@ -63,7 +63,7 @@ pub const GROUPS: [Group; 9] = [
         ("ctrl-u", "huruf kecil"),
         ("ctrl-alt-j", "Rapikan JSON"),
     ]),
-    ("Status akun", &[("ctrl-1", "Digunakan"), ("ctrl-2", "Mati"), ("ctrl-3", "Aktif"), ("ctrl-alt-e", "Cari akun dobel")]),
+    ("Status akun", &[("ctrl-1", "Digunakan"), ("ctrl-2", "Mati"), ("ctrl-3", "Aktif"), ("ctrl-alt-a", "Ambil akun berikutnya"), ("ctrl-alt-e", "Cari akun dobel")]),
     ("Penanda baris", &[("ctrl-f2", "Pasang atau lepas"), ("f2", "Penanda berikutnya"), ("shift-f2", "Penanda sebelumnya")]),
     ("Tampilan", &[
         ("ctrl-\\", "Bagi layar, gabungkan lagi"),

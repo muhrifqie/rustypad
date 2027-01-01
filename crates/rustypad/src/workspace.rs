@@ -2,6 +2,7 @@
 //! thread.
 
 mod chrome;
+mod hints;
 mod search;
 mod tools;
 mod versions;
@@ -110,6 +111,7 @@ pub struct Workspace {
     pub(crate) guide: Option<(Entity<Guide>, Subscription)>,
     pub(crate) prefs: Option<(Entity<Prefs>, Subscription)>,
     share: Option<Entity<crate::share_page::SharePage>>,
+    hints: hints::Hints,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
     stop_scan: Arc<AtomicBool>,
     save_task: Option<Task<()>>,
@@ -133,6 +135,7 @@ impl Workspace {
                 this.sync_backdrop(window, cx);
                 cx.notify();
             }),
+            cx.observe_global::<crate::notice::Notice>(|_, cx| cx.notify()),
             cx.observe_global::<SettingsError>(|this, cx| {
                 if let Some(e) = cx.global::<SettingsError>().0.clone() {
                     this.toast("settings.toml tidak terbaca", e, true, cx);
@@ -181,6 +184,7 @@ impl Workspace {
             guide: None,
             prefs: None,
             share: None,
+            hints: Default::default(),
             compares: Vec::new(),
             stop_scan: Arc::default(),
             save_task: None,
@@ -629,7 +633,7 @@ impl Workspace {
                         let body = format!("Ada karakter yang tidak ada di {}.", was.label());
                         this.toast(format!("{name} disimpan sebagai UTF-8"), body, false, cx);
                     }
-                    Ok(SaveNote::Plain) => {}
+                    Ok(SaveNote::Plain) => crate::notice::say("Tersimpan", crate::sound::Tone::Save, cx),
                 }
                 this.remember_soon(cx);
                 match after {
@@ -877,6 +881,9 @@ impl Workspace {
     }
 
     fn toast(&mut self, title: impl Into<SharedString>, body: impl Into<SharedString>, error: bool, cx: &mut Context<Self>) {
+        if error {
+            crate::sound::play(crate::sound::Tone::Error, Settings::get(cx).sound, cx);
+        }
         let id = self.next_toast;
         self.next_toast += 1;
         self.toasts.push(Toast { id, title: title.into(), body: body.into(), error });
@@ -1136,6 +1143,7 @@ impl Render for Workspace {
         };
         let title_bar = self.render_title_bar(window, cx);
         let toolbar = self.render_toolbar(cx);
+        let hints = self.render_hints(cx);
         let status_bar = self.render_status_bar(cx);
         let popup = self.render_pointer_popup(cx);
         let (title, dirty) = self.title(cx);
@@ -1226,6 +1234,7 @@ impl Render for Workspace {
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(self.panes.clone()))
             .children(self.results.as_ref().map(|(r, _)| r.clone()))
+            .children(hints)
             .child(status_bar)
             .when(self.find_open, |d| d.child(self.find.clone()))
             .children(self.fonts.as_ref().map(|(f, _)| f.clone()))

@@ -29,6 +29,7 @@ encoding_rs.workspace = true
 regex.workspace = true
 unicode-width = "0.2"
 similar = "2.7"
+serde_json = "1"
 raw-window-handle = "0.6"
 
 # the grammars are C, which the browser preview can't compile
@@ -45,7 +46,6 @@ gpui_platform_windows = "0.3.0"
 ureq = "3.6"
 ring = "0.17"
 base64 = "0.22"
-serde_json = "1"
 rf-glass = { workspace = true, optional = true }
 
 [dev-dependencies]

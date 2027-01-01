@@ -14,7 +14,7 @@ actions!(
         FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine, TextMenu,
         BlockUp, BlockDown, BlockLeft, BlockRight, BlockHome, BlockEnd, MarkUsed, MarkDead, MarkActive,
         ToggleBookmark, NextBookmark, PrevBookmark, FilterLines, ToggleTable, SplitRight, SplitDown, ToggleSplit, JoinPanes, NextPane, ShowGuide, ShowPrefs,
-        ShowHistory, CompareWith, FindDoubles, Share
+        ShowHistory, CompareWith, FindDoubles, Share, TakeAccount
     ]
 );
 
@@ -59,6 +59,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-alt-d", CompareWith, ctx),
         KeyBinding::new("ctrl-alt-e", FindDoubles, ctx),
         KeyBinding::new("ctrl-alt-b", Share, ctx),
+        KeyBinding::new("ctrl-alt-a", TakeAccount, ctx),
         KeyBinding::new("ctrl-g", GoToLine, text),
         KeyBinding::new("alt-j", SelectNext, text),
         KeyBinding::new("ctrl-1", MarkUsed, text),

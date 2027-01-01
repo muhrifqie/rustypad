@@ -156,6 +156,7 @@ impl SharePage {
 
     fn copy(&mut self, url: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        crate::notice::say("Tautan disalin", crate::sound::Tone::Copy, cx);
         self.copied = Some((url, Self::later(cx, |this| this.copied = None)));
         cx.notify();
     }

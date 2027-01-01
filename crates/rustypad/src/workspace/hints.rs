@@ -1,0 +1,171 @@
+//! The thin row under the text: what could be done with it right now, and when its file was last changed.
+
+use std::time::Duration;
+
+use gpui_kit::component::input::RopeExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use inal_ui::icons::{IconName, icon};
+use inal_ui::{Settings, Theme, ui};
+
+use super::chrome::dots;
+use super::{EditorTab, Workspace};
+use crate::smart::{self, Findings};
+use crate::sound::Tone;
+use crate::text_tools::Tool;
+use crate::{history, keys, notice};
+
+const HEIGHT: f32 = 26.;
+const LONGEST_LINE: usize = 4_000;
+const LONGEST_SUM: usize = 20_000;
+
+#[derive(Default)]
+pub(crate) struct Hints {
+    /// The tab and the edit that were looked at.
+    of: Option<(EntityId, u64)>,
+    found: Findings,
+    task: Option<Task<()>>,
+}
+
+enum Act {
+    Do(Box<dyn Action>),
+    Tool(Tool),
+    Copy { what: String, text: String },
+    Link(String),
+}
+
+struct Hint {
+    glyph: IconName,
+    label: String,
+    act: Act,
+}
+
+impl Workspace {
+    fn look_again(&mut self, tab: &Entity<EditorTab>, cx: &mut Context<Self>) {
+        let now = (tab.entity_id(), tab.read(cx).edits());
+        if self.hints.of == Some(now) {
+            return;
+        }
+        if self.hints.of.is_none_or(|(id, _)| id != now.0) {
+            self.hints.found = Findings::default();
+        }
+        self.hints.of = Some(now);
+        let (text, sign) = (tab.read(cx).state.read(cx).text().clone(), tab.read(cx).note_sign());
+        self.hints.task = (text.len() <= smart::LONGEST).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(350)).await;
+                let found = cx.background_executor().spawn(async move { smart::look(&text.to_string(), sign) }).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.hints.found = found;
+                    cx.notify();
+                });
+            })
+        });
+    }
+
+    fn hints_for(&self, tab: &EditorTab, cx: &App) -> Vec<Hint> {
+        let found = &self.hints.found;
+        let state = tab.state.read(cx);
+        let text = state.text();
+        let selection = state.selected_range();
+        let mut all = Vec::new();
+        if (1..LONGEST_SUM).contains(&selection.len())
+            && let Some((count, total)) = smart::sum(&text.slice(selection.clone()).to_string())
+        {
+            let total = format!("Rp{}", dots(total as usize));
+            all.push(Hint { glyph: IconName::Plus, label: format!("Jumlah {count} baris: {total}"), act: Act::Copy { what: "Jumlah".into(), text: total } });
+        }
+        let row = text.offset_to_point(state.cursor()).row;
+        let line = text.slice_line(row);
+        if !tab.is_table() && line.len() <= LONGEST_LINE {
+            let start = text.line_start_offset(row);
+            let line = line.to_string();
+            if let Some(url) = smart::link(&line, state.cursor().saturating_sub(start)) {
+                all.push(Hint { glyph: IconName::ExternalLink, label: format!("Buka {}", smart::host(url)), act: Act::Link(url.into()) });
+            }
+            for (what, text) in smart::cells(&line, found, tab.note_sign()) {
+                all.push(Hint { glyph: IconName::Copy, label: format!("Salin {what}"), act: Act::Copy { what, text } });
+            }
+        }
+        if found.free > 0 {
+            all.push(Hint { glyph: IconName::User, label: format!("Ambil akun (sisa {})", dots(found.free)), act: Act::Do(Box::new(keys::TakeAccount)) });
+        }
+        if found.separator.is_some() && !tab.is_table() {
+            all.push(Hint { glyph: IconName::Table2, label: "Lihat sebagai tabel".into(), act: Act::Do(Box::new(keys::ToggleTable)) });
+        }
+        if found.doubles > 0 {
+            all.push(Hint { glyph: IconName::TriangleAlert, label: format!("{} akun dobel", dots(found.doubles)), act: Act::Do(Box::new(keys::FindDoubles)) });
+        }
+        if found.json {
+            all.push(Hint { glyph: IconName::TextWrap, label: "Rapikan JSON".into(), act: Act::Tool(Tool::JsonFormat) });
+        }
+        all
+    }
+
+    fn follow(&mut self, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
+        match act {
+            Act::Do(action) => {
+                self.focus_editor(window, cx);
+                window.dispatch_action(action.boxed_clone(), cx);
+            }
+            Act::Tool(tool) => self.run_tool(*tool, window, cx),
+            Act::Link(url) => cx.open_url(url),
+            Act::Copy { what, text } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                notice::say(format!("{what} disalin"), Tone::Copy, cx);
+            }
+        }
+    }
+
+    pub(super) fn render_hints(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tab = self.active_tab(cx).filter(|_| Settings::get(cx).smart_hints)?;
+        self.look_again(&tab, cx);
+        let p = *Theme::get(cx).palette();
+        let tab = tab.read(cx);
+        let changed = tab.changed_at().map(|at| format!("Diubah {}", smart::ago(at, history::now(), history::offset())));
+        let hints = self.hints_for(tab, cx);
+        let chip = |id: ElementId| {
+            div().id(id).flex().flex_none().items_center().gap(ui(5.)).h(ui(20.)).px(ui(7.)).rounded(ui(5.)).cursor_pointer().hover(move |s| s.bg(p.hover).text_color(p.text))
+        };
+        let row = div()
+            .id("hints")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap(ui(8.))
+            .h(ui(HEIGHT))
+            .px(ui(6.))
+            .text_size(ui(11.5))
+            .text_color(p.text_secondary)
+            .border_t_1()
+            .border_color(p.divider)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .child(div().id("hints-all").flex().flex_1().min_w_0().items_center().gap(ui(2.)).overflow_x_scroll().children(hints.into_iter().enumerate().map(|(i, hint)| {
+                let Hint { glyph, label, act } = hint;
+                let whole = if let Act::Link(url) = &act { Some(SharedString::from(url.clone())) } else { None };
+                chip(("hint", i).into())
+                    .child(icon(glyph, ui(12.), p.accent))
+                    .child(label)
+                    .when_some(whole, |d, url| d.tooltip(move |window, cx| inal_ui::widgets::tooltip(url.clone(), None, window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.follow(&act, window, cx)))
+            })))
+            .child(match changed {
+                Some(label) => chip("changed".into())
+                    .child(label)
+                    .tooltip(|window, cx| inal_ui::widgets::tooltip("Lihat riwayat versi".into(), Some("ctrl-alt-h".into()), window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.show_history(window, cx)))
+                    .into_any_element(),
+                None => div().flex_none().px(ui(7.)).child("Belum jadi berkas").into_any_element(),
+            });
+        Some(row.into_any_element())
+    }
+
+    pub(super) fn take_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab(cx) else { return };
+        match tab.update(cx, |t, cx| t.take_account(window, cx)) {
+            Ok(left) => notice::say(format!("Akun disalin dan ditandai digunakan, sisa {left}"), Tone::Take, cx),
+            Err(why) => notice::say(why, Tone::Error, cx),
+        }
+    }
+}

@@ -55,6 +55,10 @@ pub struct Settings {
     pub scroll_smooth: f32,
     /// How far a turn of the wheel goes: 1 is the system's own distance.
     pub scroll_speed: f32,
+    /// How loud the small sounds are, from 0 (silent) to 1.
+    pub sound: f32,
+    /// The row under the text that offers what can be done with it.
+    pub smart_hints: bool,
     /// The interface's size: 1 is normal, 0 follows `font_size`.
     pub ui_scale: f32,
 }
@@ -90,6 +94,8 @@ impl Default for Settings {
             keep_history: true,
             scroll_smooth: 0.11,
             scroll_speed: 1.0,
+            sound: 0.35,
+            smart_hints: true,
             ui_scale: 1.0,
         }
     }
@@ -131,6 +137,7 @@ impl Settings {
         self.terminal_opacity = fix(self.terminal_opacity, 0.0, 1.0, d.terminal_opacity);
         self.scroll_smooth = fix(self.scroll_smooth, 0.0, 0.5, d.scroll_smooth);
         self.scroll_speed = fix(self.scroll_speed, 0.25, 5.0, d.scroll_speed);
+        self.sound = fix(self.sound, 0.0, 1.0, d.sound);
         self.tint = self.tint.clamp(-1, 100);
         if self.accent_color().is_none() {
             self.accent.clear();

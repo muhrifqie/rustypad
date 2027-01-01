@@ -513,7 +513,8 @@ impl Prefs {
 
     fn editor_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = Settings::get(cx).clone();
-        let rows: [(&'static str, &'static str, &'static str, bool, fn(&mut Settings)); 5] = [
+        let rows: [(&'static str, &'static str, &'static str, bool, fn(&mut Settings)); 6] = [
+            ("hints", "Saran pintar", "Baris tipis di bawah teks: buka link, salin sel, lihat tabel, terakhir diubah", s.smart_hints, |s| s.smart_hints ^= true),
             ("wrap", "Bungkus kata", "Baris panjang dilipat di tepi jendela", s.word_wrap, |s| s.word_wrap ^= true),
             ("numbers", "Nomor baris", "", s.line_numbers, |s| s.line_numbers ^= true),
             ("spaces", "Tampilkan spasi", "Spasi dan tab digambar sebagai titik dan panah", s.show_spaces, |s| s.show_spaces ^= true),
@@ -528,6 +529,9 @@ impl Prefs {
                 this.segments("scroll-speed", 56., &crate::scroll::SPEEDS, |v, s| s.scroll_speed == *v, |s, v| s.scroll_speed = v, cx)
             }),
         ];
+        all.push(self.row("Suara", "Bunyi halus saat salin, tempel, dan simpan", false, cx, |this, cx| {
+            this.segments("sound", 72., &crate::sound::VOLUMES, |v, s| s.sound == *v, |s, v| s.sound = v, cx)
+        }));
         all.extend(rows.into_iter().map(|(id, label, hint, on, flip)| self.row(label, hint, false, cx, |this, cx| this.switch(id, on, flip, cx))));
         all
     }

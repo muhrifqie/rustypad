@@ -265,6 +265,7 @@ impl FindPanel {
     pub fn copy_lines(&mut self, cx: &mut Context<Self>) {
         if let Some((text, n)) = self.picked_lines(cx) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::notice::clipboard("Disalin", crate::sound::Tone::Copy, cx);
             cx.emit(FindEvent::Tell("Saring baris", format!("{n} baris disalin.")));
         }
     }

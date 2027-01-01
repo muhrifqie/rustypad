@@ -148,6 +148,7 @@ impl Table {
 
     fn copy_column(&mut self, column: usize, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(self.column(column)));
+        crate::notice::clipboard("Disalin", crate::sound::Tone::Copy, cx);
         self.told = format!("{} disalin: {} baris", self.title(column), self.shown.len()).into();
         cx.notify();
     }
@@ -157,6 +158,7 @@ impl Table {
         if !text.is_empty() {
             self.told = "Isi sel disalin".into();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::notice::clipboard("Disalin", crate::sound::Tone::Copy, cx);
         }
         cx.emit(TableEvent::At(line));
         cx.notify();

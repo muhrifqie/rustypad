@@ -8,7 +8,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use inal_panes::{ItemId, PaneId, SplitDirection};
-use inal_ui::icons::IconName;
+use inal_ui::icons::{IconName, icon};
 use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, TEXT, Theme, size::{FOLLOW, scale}, ui};
 
@@ -229,7 +229,7 @@ impl Workspace {
                         })
                     }),
                 PopupKind::Tools => {
-                    let m = m.entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).entry("Panduan pintasan…", Box::new(keys::ShowGuide), &editor).entry("Cari akun dobel", Box::new(keys::FindDoubles), &editor).separator();
+                    let m = m.entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).entry("Panduan pintasan…", Box::new(keys::ShowGuide), &editor).entry("Ambil akun berikutnya", Box::new(keys::TakeAccount), &editor).entry("Cari akun dobel", Box::new(keys::FindDoubles), &editor).separator();
                     let m = Tool::ALL.iter().enumerate().fold(m, |m, (i, tool)| {
                         // a line between the groups: lines, order, letters, formats
                         let m = if matches!(tool, Tool::SortAsc | Tool::Upper | Tool::JsonFormat) { m.separator() } else { m };
@@ -284,6 +284,7 @@ impl Workspace {
                     match path {
                         Some(path) => m.separator().item(PopupMenuItem::new("Salin lokasi berkas").on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
+                            crate::notice::say("Lokasi berkas disalin", crate::sound::Tone::Copy, cx);
                         })),
                         None => m,
                     }
@@ -602,6 +603,10 @@ impl Workspace {
                     }))
             }))
         });
+        let said = cx.try_global::<crate::notice::Notice>().and_then(|n| Some((n.text.clone()?, n.turn))).map(|(text, turn)| {
+            let words = div().flex().items_center().gap(ui(6.)).text_color(p.text).child(icon(IconName::Check, ui(12.), p.accent)).child(div().truncate().child(text));
+            crate::motion::fade(("notice", turn), words, cx)
+        });
         bar.child(dropping("status-language", PopupKind::StatusLanguage, kind, cx))
             .when(self.backup_failed, |d| d.child(line()).child(cell().text_color(p.danger).child("Cadangan otomatis gagal")))
             .child(line())
@@ -609,7 +614,7 @@ impl Workspace {
             .child(line())
             .child(cell().child(lines))
             .children(marks)
-            .child(div().flex_1().min_w_0())
+            .child(div().flex_1().min_w_0().flex().justify_center().overflow_hidden().children(said))
             .when_some(selected, |d, s| d.child(cell().text_color(p.accent).child(s)).child(line()))
             .child(cell().child(place))
             .child(line())
@@ -646,7 +651,7 @@ fn eol_items(m: PopupMenu, format: Format, ws: &WeakEntity<Workspace>) -> PopupM
 }
 
 /// 1234567 as "1.234.567".
-fn dots(n: usize) -> String {
+pub(super) fn dots(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {

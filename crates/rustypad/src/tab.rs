@@ -16,6 +16,8 @@ use inal_panes::{PaneItem, TabBadge};
 use inal_ui::icons::IconName;
 use inal_ui::{Settings, Theme};
 
+use crate::notice;
+use crate::sound::Tone;
 use crate::block::{self, Erase};
 use crate::caret::Caret;
 use crate::document::{self, Encoding, Format, Loaded, Stamp};
@@ -674,7 +676,7 @@ impl EditorTab {
     // ---- comments in plain text ------------------------------------------------------------------------------------
 
     /// The sign that starts a comment here, where no highlighter knows it.
-    fn note_sign(&self) -> Option<&'static str> {
+    pub fn note_sign(&self) -> Option<&'static str> {
         let language = self.language();
         language::comment(language, self.path.as_deref()).filter(|_| matches!(language, "text" | "markdown")).map(str::trim_end)
     }
@@ -741,6 +743,28 @@ impl EditorTab {
             self.place_caret(at, cx);
         }
         self.focus_handle(cx).focus(window, cx);
+    }
+
+    /// When the file was last written, as far as this tab knows.
+    pub fn changed_at(&self) -> Option<u64> {
+        self.path.as_ref().and(self.stamp.as_ref())?.at()
+    }
+
+    /// Copies the next account nobody has yet, as a message to send, and marks it used. Gives how many are left.
+    pub fn take_account(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<usize, &'static str> {
+        let sign = self.note_sign().ok_or("Ambil akun hanya untuk teks biasa")?;
+        let whole = self.state.read(cx).text().to_string();
+        let found = crate::smart::look(&whole, Some(sign));
+        let (row, line) = crate::smart::free(&whole, sign).next().ok_or("Tidak ada akun yang belum ditandai")?;
+        cx.write_to_clipboard(ClipboardItem::new_string(crate::smart::message(line, &found, sign)));
+        let marked = notes::with_status(line, sign, Some(Status::Used));
+        let range = {
+            let text = self.state.read(cx).text();
+            text.line_start_offset(row)..text.line_end_offset(row)
+        };
+        let start = range.start;
+        self.apply(Edit { range, text: marked, select: start..start }, window, cx);
+        Ok(found.free.saturating_sub(1))
     }
 
     /// Gives every selected line this status, or takes it out when they all have it. False when the file's language has
@@ -1051,22 +1075,23 @@ impl EditorTab {
         }
     }
 
-    /// Copying or cutting with nothing selected takes the whole line, as in Notepad++.
-    fn take_line(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Copying or cutting with nothing selected takes the whole line, as in Notepad++. False when there is nothing to take.
+    fn take_line(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let (text, selection) = self.text_and_selection(cx);
         if !selection.is_empty() || self.state.read(cx).selections().len() > 1 {
-            return;
+            return true;
         }
         let start = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
         let end = text[start..].find('\n').map_or(text.len(), |i| start + i + 1);
         cx.stop_propagation();
         if start == end {
-            return;
+            return false;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(text[start..end].to_string()));
         if cut {
             self.apply(Edit { range: start..end, text: String::new(), select: start..start }, window, cx);
         }
+        true
     }
 
     // ---- find and replace ------------------------------------------------------------------------------------------
@@ -1279,13 +1304,26 @@ impl Render for EditorTab {
         let gutter = GutterStyle::default().with_gap(px(14.)).with_line_number_color(p.text_tertiary).with_active_line_number_color(p.accent);
         div()
             .capture_action(cx.listener(|this, _: &Cut, window, cx| {
-                if this.copy_block(true, window, cx) { cx.stop_propagation() } else { this.take_line(true, window, cx) }
+                let block = this.copy_block(true, window, cx);
+                if block {
+                    cx.stop_propagation();
+                }
+                if block || this.take_line(true, window, cx) {
+                    notice::clipboard("Dipotong", Tone::Cut, cx);
+                }
             }))
             .capture_action(cx.listener(|this, _: &Copy, window, cx| {
-                if this.copy_block(false, window, cx) { cx.stop_propagation() } else { this.take_line(false, window, cx) }
+                let block = this.copy_block(false, window, cx);
+                if block {
+                    cx.stop_propagation();
+                }
+                if block || this.take_line(false, window, cx) {
+                    notice::clipboard("Disalin", Tone::Copy, cx);
+                }
             }))
             .capture_action(cx.listener(|this, _: &Paste, window, cx| {
                 let new = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+                notice::clipboard("Ditempel", Tone::Paste, cx);
                 if this.write_block(&new.replace("\r\n", "\n"), window, cx) {
                     cx.stop_propagation();
                 }

@@ -121,6 +121,11 @@ pub struct Stamp {
 }
 
 impl Stamp {
+    /// Milliseconds since 1970.
+    pub fn at(&self) -> Option<u64> {
+        self.modified.map(|ns| ns / 1_000_000)
+    }
+
     pub fn of(path: &Path) -> Option<Stamp> {
         let m = std::fs::metadata(path).ok()?;
         let modified = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).and_then(|d| u64::try_from(d.as_nanos()).ok());

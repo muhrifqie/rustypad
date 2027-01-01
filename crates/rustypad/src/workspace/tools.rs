@@ -93,6 +93,7 @@ impl Workspace {
         .on_action(cx.listener(|this, _: &keys::ShowHistory, window, cx| this.show_history(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CompareWith, window, cx| this.compare_with(window, cx)))
         .on_action(cx.listener(|this, _: &keys::FindDoubles, window, cx| this.find_doubles(window, cx)))
+        .on_action(cx.listener(|this, _: &keys::TakeAccount, window, cx| this.take_account(window, cx)))
         .on_action(cx.listener(|this, _: &keys::Share, window, cx| this.open_share(window, cx)))
         .on_action(cx.listener(|this, _: &keys::ShowPrefs, window, cx| this.open_prefs(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CommandPalette, window, cx| this.open_palette("", window, cx)))
@@ -116,6 +117,7 @@ impl Workspace {
             action("Riwayat versi…", "Berkas", "ctrl-alt-h", Box::new(keys::ShowHistory)),
             action("Bandingkan dengan…", "Berkas", "ctrl-alt-d", Box::new(keys::CompareWith)),
             action("Bagikan lewat tautan", "Berkas", "ctrl-alt-b", Box::new(keys::Share)),
+            action("Ambil akun berikutnya", "Alat teks", "ctrl-alt-a", Box::new(keys::TakeAccount)),
             action("Cari akun dobel", "Alat teks", "ctrl-alt-e", Box::new(keys::FindDoubles)),
             action("Tutup tab", "Berkas", "ctrl-w", Box::new(keys::CloseTab)),
             action("Urungkan", "Edit", "ctrl-z", Box::new(Undo)),
