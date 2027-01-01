@@ -1,4 +1,4 @@
-//! The rustyfiles settings inalterm follows: light/dark/black, accent, window material (HyperGlass included), theme
+//! The rustyfiles settings RustyPad follows: light/dark/black, accent, window material (HyperGlass included), theme
 //! folder and animations. Read from rustyfiles' own `settings.toml` and never written: rustyfiles owns that file.
 
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ impl ThemePref {
     }
 }
 
-/// rustyfiles' `AnimPref` (Settings > Appearance > Animations): inalterm moves only when it allows motion.
+/// rustyfiles' `AnimPref` (Settings > Appearance > Animations): RustyPad moves only when it allows motion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Animations {
     /// As Windows' "Animation effects" says.
@@ -134,7 +134,7 @@ impl Default for RfLook {
     }
 }
 
-/// Reads the keys one by one instead of deserializing the whole file: a newer rustyfiles may write a value inalterm
+/// Reads the keys one by one instead of deserializing the whole file: a newer rustyfiles may write a value RustyPad
 /// doesn't know, and that must fall back to the default for that key, not throw away the whole look.
 pub fn parse_settings(text: &str) -> Result<RfLook, String> {
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;

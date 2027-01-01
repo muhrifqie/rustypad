@@ -2,7 +2,7 @@
 //! (`inal_ui::i18n::add_turkish`).
 
 pub static TR: &[(&str, &str)] = &[
-    ("inalterm", "inalterm"),
+    ("RustyPad", "RustyPad"),
     ("Terminal", "Terminal"),
     ("New terminal", "Yeni terminal"),
     ("New tab", "Yeni sekme"),

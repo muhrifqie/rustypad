@@ -1,9 +1,7 @@
-//! inalterm's own settings (`%APPDATA%\inalterm\settings.toml`). A `Settings` global holds them; the look watcher
+//! RustyPad's own settings (`%APPDATA%\rustypad\settings.toml`). A `Settings` global holds them; the look watcher
 //! reloads the file when it changes on disk, and `Settings::update` saves what the settings page changes.
 //!
 //! The look keys ("theme", "backdrop", "animations") say "inherit" to follow rustyfiles' settings.
-
-use std::collections::BTreeMap;
 
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
@@ -12,22 +10,6 @@ use crate::look::rf_settings::{Animations, Backdrop, ThemePref};
 use crate::look::resolve::Overrides;
 
 pub const INHERIT: &str = "inherit";
-
-/// A user-defined shell profile in `settings.toml` (`[[shells]]`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CustomShell {
-    /// Display name shown in menus, palette and Settings (e.g. "Nushell", "Dev SSH").
-    pub name: String,
-    /// Executable path or command name on PATH (e.g. "nu", "C:\\Program Files\\...\\bash.exe").
-    pub program: String,
-    /// Optional command-line arguments passed to `program`.
-    pub args: Vec<String>,
-    /// Optional starting folder for tabs opened with this profile.
-    pub cwd: String,
-    /// Optional icon hint: "powershell", "cmd", "git", "linux", or "shell".
-    pub icon: String,
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,62 +34,15 @@ pub struct Settings {
     pub ui_font_family: String,
     /// How much of the terminal's background is painted over the window material (0 shows all of the glass, 1 none).
     pub terminal_opacity: f32,
-    /// Id of the shell new terminals start (`inal_term::ShellProfile::id`); empty picks the best one found.
-    pub default_shell: String,
-    /// "block", "bar" or "underline".
-    pub cursor_style: String,
-    pub cursor_blink: bool,
-    pub copy_on_select: bool,
-    /// Lines of history each terminal keeps.
-    pub scrollback: u32,
-    /// The file tree is open when a window starts (off by default: the logo or Ctrl+Shift+B opens it).
-    pub show_file_tree: bool,
-    /// The file tree follows the active terminal's folder.
-    pub follow_cwd: bool,
-    /// The file tree shows hidden and system files (dimmed).
-    pub show_hidden: bool,
-    /// The applied Zed theme ("" for none: rustyfiles' look).
-    pub zed_theme: String,
-    /// The applied Zed icon theme ("" for the built-in icons).
-    pub zed_icon_theme: String,
     /// The accent as "#RRGGBB"; empty takes the theme's (or rustyfiles', or Windows').
     pub accent: String,
     /// How much colour lies over a see-through backdrop, 0..=100 (rustyfiles' "surface wash"); -1 follows rustyfiles.
     pub tint: i32,
-    /// Custom keybindings: action id -> GPUI keystroke (e.g. "new_tab" -> "ctrl-t"); empty string unbinds.
-    pub keybindings: BTreeMap<String, String>,
-    /// Notification sound preset: "off", "chime", "ping", "bell" or "system".
-    pub notification_sound: String,
-    /// Play a sound when an agent finishes a task (OSC 7501 done/error).
-    pub sound_on_done: bool,
-    /// Play a sound when an agent waits for input or approval (OSC 7501 blocked).
-    pub sound_on_waiting: bool,
-    /// Play a sound on terminal bell or notification (BEL / OSC 9 / 777 / 99).
-    pub sound_on_notify: bool,
-    /// Only play notification sounds when the window or tab is not active.
-    pub sound_only_background: bool,
-    /// Show a context menu on right-click in the terminal; off (the default) copies the selection or pastes, as Windows
-    /// Terminal does.
-    pub right_click_menu: bool,
-    /// Ask for confirmation before closing a tab with a running process or active agent.
-    pub confirm_close_busy: bool,
-    /// Let Ctrl+A select the command line in Unix/WSL shells too (off sends Ctrl+A as start of line).
-    pub ctrl_a_selects_line: bool,
     /// Enable coding font ligatures (`=>`, `!=`, `->`) in the terminal.
     pub font_ligatures: bool,
-    /// Tab titles follow the tab: the running command, a title the program set, else the working folder's name. Off: an
-    /// idle tab shows the shell's own title, as before (the switch the maintainer asked for with PR 38).
-    pub dynamic_tab_titles: bool,
-    /// Inner horizontal padding around the terminal grid in pixels (4..=36; default 12).
-    pub padding: u16,
-    /// Starting folder for new tabs: "active" (current tab's folder) or "home" (user home folder).
-    pub new_tab_dir: String,
-    /// The drop-down window: a system-wide shortcut shows and hides a terminal over the top half of the screen (Windows).
-    pub quake: bool,
-    /// Its shortcut, spelled as in `keybindings`; "`" is the key left of 1 on every layout.
-    pub quake_key: String,
-    /// User-defined shell profiles (`[[shells]]` in `settings.toml`).
-    pub shells: Vec<CustomShell>,
+    /// Long lines wrap at the window's edge.
+    pub word_wrap: bool,
+    pub line_numbers: bool,
 }
 
 /// The terminal's default font. Cascadia Mono ships with Windows Terminal; a Mac has none of the Windows fonts, and a
@@ -130,34 +65,11 @@ impl Default for Settings {
             font_weight: "normal".into(),
             ui_font_family: String::new(),
             terminal_opacity: 0.72,
-            default_shell: String::new(),
-            cursor_style: "bar".into(),
-            cursor_blink: true,
-            copy_on_select: false,
-            scrollback: 10_000,
-            show_file_tree: false,
-            follow_cwd: true,
-            show_hidden: true,
-            zed_theme: String::new(),
-            zed_icon_theme: String::new(),
             accent: String::new(),
             tint: -1,
-            keybindings: BTreeMap::new(),
-            notification_sound: "inalterm".into(),
-            sound_on_done: true,
-            sound_on_waiting: true,
-            sound_on_notify: true,
-            sound_only_background: true,
-            right_click_menu: false,
-            confirm_close_busy: true,
-            ctrl_a_selects_line: false,
             font_ligatures: false,
-            dynamic_tab_titles: true,
-            padding: 12,
-            new_tab_dir: "active".into(),
-            quake: false,
-            quake_key: "win-`".into(),
-            shells: Vec::new(),
+            word_wrap: true,
+            line_numbers: true,
         }
     }
 }
@@ -196,7 +108,6 @@ impl Settings {
         self.font_size = fix(self.font_size, 6.0, 72.0, d.font_size);
         self.line_height = fix(self.line_height, 0.8, 3.0, d.line_height);
         self.terminal_opacity = fix(self.terminal_opacity, 0.0, 1.0, d.terminal_opacity);
-        self.scrollback = self.scrollback.min(1_000_000);
         self.tint = self.tint.clamp(-1, 100);
         if self.accent_color().is_none() {
             self.accent.clear();
@@ -204,15 +115,6 @@ impl Settings {
         if self.font_family.trim().is_empty() {
             self.font_family = d.font_family;
         }
-        self.keybindings.retain(|k, _| !k.trim().is_empty());
-        if !matches!(self.notification_sound.as_str(), "off" | "inalterm" | "chime" | "ping" | "bell" | "system") {
-            self.notification_sound = d.notification_sound;
-        }
-        self.padding = self.padding.clamp(4, 36);
-        if !matches!(self.new_tab_dir.as_str(), "active" | "home") {
-            self.new_tab_dir = d.new_tab_dir;
-        }
-        self.shells.retain(|s| !s.program.trim().is_empty());
         self
     }
 
@@ -339,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_mistake_is_told_in_one_line_with_its_place() {
-        let mistake = Settings::parse("font_size = 15.0\n\n[[shells]]\ncwd = \"E:\\work\"\n").unwrap_err();
+        let mistake = Settings::parse("font_size = 15.0\n\n\nfont_family = \"E:\\work\"\n").unwrap_err();
         assert!(mistake.starts_with("line 4: "), "{mistake}");
         assert_eq!(mistake.lines().count(), 1, "{mistake}");
     }
@@ -363,28 +265,6 @@ mod tests {
     fn font_weights() {
         let w = |v: &str| Settings { font_weight: v.into(), ..Default::default() }.font_weight_value();
         assert_eq!((w("Bold"), w("semibold"), w("normal"), w("650"), w("5000"), w("x")), (700., 600., 400., 650., 900., 400.));
-    }
-
-    #[test]
-    fn custom_shells_round_trip() {
-        let toml = r#"
-[[shells]]
-name = "My Nu"
-program = "nu"
-args = ["--login"]
-cwd = "C:\\work"
-icon = "shell"
-
-[[shells]]
-name = "Empty ignored"
-program = "   "
-"#;
-        let s = Settings::parse(toml).unwrap();
-        assert_eq!(s.shells.len(), 1);
-        assert_eq!(s.shells[0].name, "My Nu");
-        assert_eq!(s.shells[0].program, "nu");
-        assert_eq!(s.shells[0].args, vec!["--login"]);
-        assert_eq!(s.shells[0].cwd, r"C:\work");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Everything that decides the look, put together the way rustyfiles' `Palette::for_window` does it, with inalterm's
+//! Everything that decides the look, put together the way rustyfiles' `Palette::for_window` does it, with RustyPad's
 //! own overrides on top of rustyfiles' settings.
 
 use gpui_kit::WindowBackgroundAppearance;
@@ -18,7 +18,7 @@ pub struct Sources {
     pub mica_supported: bool,
 }
 
-/// inalterm's own choices; `None` follows rustyfiles.
+/// RustyPad's own choices; `None` follows rustyfiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Overrides {
     pub theme: Option<ThemePref>,
@@ -151,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn inalterm_overrides_win() {
+    fn own_overrides_win() {
         let s = with(RfLook { backdrop: Backdrop::Glass, theme: ThemePref::Light, ..Default::default() });
         let o = Overrides {
             theme: Some(ThemePref::Dark),

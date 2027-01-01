@@ -2,31 +2,23 @@
 resolver = "3"
 members = [
     "crates/inal-ui",
-    "crates/inal-term",
     "crates/inal-panes",
-    "crates/inal-tree",
-    "crates/inal-zed",
-    "crates/inalterm",
+    "crates/rustypad",
 ]
-default-members = ["crates/inalterm"]
+default-members = ["crates/rustypad"]
 
 [workspace.package]
-version = "0.2.4"
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
 inal-ui = { path = "crates/inal-ui" }
-inal-term = { path = "crates/inal-term" }
 inal-panes = { path = "crates/inal-panes" }
-inal-tree = { path = "crates/inal-tree" }
-inal-zed = { path = "crates/inal-zed" }
 
 # The GPUI kit on the official GPUI, the version rustyfiles uses (every gpui crate is our fork, rf-gpui, patched in below).
 gpui-kit = "1.0.0"
-# the image crate GPUI uses (RenderImage frames)
-image = { version = "0.25", default-features = false }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 anyhow = "1"
@@ -34,17 +26,8 @@ log = "0.4"
 env_logger = "0.11"
 futures = "0.3"
 dirs = "6"
-# file watching (the file tree)
-notify = "8"
-serde_json = "1"
-# Zed theme files allow comments and trailing commas
-serde_json_lenient = "0.2"
-# blocking HTTP (rustls) for Zed's extension registry
-ureq = "3"
-flate2 = "1"
-tar = "0.4"
-# the terminal engine (grid, parser, ConPTY through its tty module)
-alacritty_terminal = "0.26"
+# reading and writing files that are not UTF-8
+encoding_rs = "0.8"
 
 # HyperGlass, rustyfiles' live glass backdrop (Windows only), from rustyfiles' repository at a fixed commit.
 # To work on it next to a rustyfiles checkout, override it locally (not committed):
@@ -52,16 +35,12 @@ alacritty_terminal = "0.26"
 #   rf-glass = { path = "../rustyfiles/crates/rf-glass" }
 rf-glass = { git = "https://github.com/gelenmedya/rustyfiles", rev = "8a204b70a1d3a845d0e3fca29ae59ea169e86f4e" }
 
-# Installing and updating the standalone copy (inalterm-win-Setup.exe), the same version as rustyfiles.
-velopack = "=1.2.161"
-
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
-    "Win32_System_Com",
-    "Win32_Media_Audio",
+    "Win32_Storage_FileSystem",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
@@ -73,7 +52,7 @@ windows = { version = "0.62", features = [
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
-# dependencies (GPUI, the renderer, the terminal engine) built optimised: a debug terminal must still scroll smoothly
+# dependencies (GPUI, the renderer) built optimised: a debug build must still scroll smoothly
 opt-level = 2
 debug = false
 
@@ -91,7 +70,7 @@ codegen-units = 16
 incremental = true
 
 [patch.crates-io]
-# rf-gpui: our fork of the official GPUI (github.com/gelenmedya/rf-gpui, branch `rf`), at the rev rustyfiles uses, so inalterm
+# rf-gpui: our fork of the official GPUI (github.com/gelenmedya/rf-gpui, branch `rf`), at the rev rustyfiles uses, so RustyPad
 # draws and behaves like it. Every gpui crate comes from it, and gpui-component 1.0 with the one line the newer GPUI needs.
 gpui_bench_metrics = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
 gpui_derive_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
@@ -114,6 +93,3 @@ gpui_http_client = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f
 gpui_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
 gpui_sum_tree = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
 gpui-component = { git = "https://github.com/gelenmedya/rf-gpui", rev = "ce23f79b9e777f7fef75ab04e3cfa8f8fdfe3274" }
-# rustyfiles' copy of Velopack: its update downloads trust the certificates Windows trusts (a proxy or a company network
-# that adds its own root), see vendor/velopack/VENDORED.md there.
-velopack = { git = "https://github.com/gelenmedya/rustyfiles", rev = "8a204b70a1d3a845d0e3fca29ae59ea169e86f4e" }

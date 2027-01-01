@@ -4,7 +4,7 @@
 //! Turkish texts keep `add_turkish(...)` so each crate can register its own entries at start; the other 20 languages
 //! load lazily from embedded TSV tables (`locales/<code>.tsv`) with zero runtime String allocations.
 //!
-//! The language comes from inalterm's "language" setting, else `--lang` (rustyfiles passes "system", "tr", "en" or a
+//! The language comes from RustyPad's "language" setting, else `--lang` (rustyfiles passes "system", "tr", "en" or a
 //! locale such as "tr-TR"), else the OS UI language.
 
 use std::collections::HashMap;
@@ -166,7 +166,7 @@ pub fn parse_tag(tag: &str) -> Option<Lang> {
     Some(lang)
 }
 
-/// Sets the language from inalterm's setting (`setting`) and rustyfiles' `--lang` (`arg`), in that order, falling back
+/// Sets the language from RustyPad's setting (`setting`) and rustyfiles' `--lang` (`arg`), in that order, falling back
 /// to the OS UI language. Adds inal-ui's own Turkish texts. Call once at start; `set_lang` changes it later.
 pub fn init(setting: Option<&str>, arg: Option<&str>) {
     add_turkish(crate::i18n_tr::TR);

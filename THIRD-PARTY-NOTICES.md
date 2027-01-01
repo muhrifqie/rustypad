@@ -2,36 +2,12 @@
 
 inalterm itself is MIT licensed (see `LICENSE`). The release zip also carries, or the exe embeds, the following.
 
-## ConPTY (`conpty.dll`, `OpenConsole.exe`)
+## inalterm (the code RustyPad started from)
 
-Windows Terminal's pseudoconsole, Microsoft.Windows.Console.ConPTY 1.25.261109001, unmodified, from
-https://github.com/microsoft/terminal.
+https://github.com/gelenmedya/inalterm, MIT, Copyright (c) 2026 Özer Güzel (gelenmedya); see LICENSE. The theme, the
+tabs and the HyperGlass hook (`crates/inal-ui`, `crates/inal-panes`, `crates/rustypad/src/glass.rs`) come from it.
 
-```
-Copyright (c) Microsoft Corporation. All rights reserved.
-
-MIT License
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED *AS IS*, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## Inal Sans (embedded in `inalterm.exe`)
+## Inal Sans (embedded in `rustypad.exe`)
 
 The interface font is Cal Sans UI 1.500 by Mark Davis (https://github.com/calcom/sans-ui), renamed to Inal Sans,
 converted to TrueType outlines and hinted with ttfautohint. As a Modified Version it stays under the SIL Open Font
@@ -136,12 +112,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Rust crates
 
-inalterm is built on GPUI and gpui-component (Apache-2.0), alacritty_terminal (Apache-2.0), the windows crates (MIT
+RustyPad is built on GPUI and gpui-component (Apache-2.0), encoding_rs (Apache-2.0 or MIT), the windows crates (MIT
 or Apache-2.0) and other crates from crates.io under MIT, Apache-2.0 or similar licences; `Cargo.lock` lists them all.
 HyperGlass comes from rustyfiles (MIT).
-
-## Velopack (the installer and its updates)
-
-`inalterm-win-Setup.exe`, the `Update.exe` it installs and the `velopack` crate in `inalterm.exe` are Velopack
-(https://github.com/velopack/velopack), MIT licence, Copyright (c) Velopack Ltd. The crate is rustyfiles' copy of
-Velopack 1.2.161, which trusts the certificates Windows trusts for its downloads.

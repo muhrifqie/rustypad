@@ -1,4 +1,4 @@
-//! The `Theme` global: the resolved look (rustyfiles' palette and material, inalterm's overrides), the terminal's
+//! The `Theme` global: the resolved look (rustyfiles' palette and material, RustyPad's overrides), the terminal's
 //! colours, the fonts, and an optional Zed theme laid over all of it.
 //!
 //! Read it with `Theme::get(cx)`. Anything that draws with it re-renders on change if it observes the global:
@@ -50,7 +50,7 @@ fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 }
 
 impl TerminalColors {
-    /// inalterm's own terminal colours, made to sit on rustyfiles' palette: the accent is the cursor and the
+    /// RustyPad's own terminal colours, made to sit on rustyfiles' palette: the accent is the cursor and the
     /// selection, the background follows dark, light or black.
     pub fn for_palette(p: &Palette) -> Self {
         let black_theme = Hsla { a: 1.0, ..p.window_bg } == hex(0x000000);
@@ -257,7 +257,7 @@ impl Theme {
         let p = &mut look.palette;
         if self.glass_shown {
             // Over HyperGlass the washes are the veil, at rustyfiles' strength (its HyperGlass "surface wash" default,
-            // or inalterm's own tint): the strength made for Mica would hide most of the live screen. Bars stay
+            // or RustyPad's own tint): the strength made for Mica would hide most of the live screen. Bars stay
             // readable. Black takes a deeper veil of black.
             let (w, c) = glass_washes(p.dark, surface);
             let (w, c) = if black { ((w * 2.4).min(0.92), (c * 1.8).min(0.92)) } else { (w, c) };
@@ -287,7 +287,7 @@ impl Theme {
         &self.look.palette
     }
 
-    /// Whether things may move (rustyfiles' or inalterm's Animations setting; "system" asks Windows).
+    /// Whether things may move (rustyfiles' or RustyPad's Animations setting; "system" asks Windows).
     pub fn animate(&self) -> bool {
         self.look.animate(self.reduce_motion)
     }
@@ -391,7 +391,7 @@ pub fn init(first: &Update, system_dark: bool, cx: &mut App) {
     cx.observe_global::<Settings>(|cx| Theme::change(cx, |_| {})).detach();
 }
 
-/// Applies a new reading of the watcher: inalterm's settings first (the theme follows them), then the sources.
+/// Applies a new reading of the watcher: RustyPad's settings first (the theme follows them), then the sources.
 pub fn apply_update(update: Update, cx: &mut App) {
     if cx.global::<Settings>() != &update.settings {
         cx.set_global(update.settings);

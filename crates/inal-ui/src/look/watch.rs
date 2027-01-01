@@ -1,4 +1,4 @@
-//! Keeps the look in step with rustyfiles, inalterm's own settings file and Windows. A thread of its own reads the
+//! Keeps the look in step with rustyfiles, RustyPad's own settings file and Windows. A thread of its own reads the
 //! files and the registry every couple of seconds, so the UI thread never touches the disk or the registry; it sends
 //! the result only when something changed.
 
@@ -22,9 +22,9 @@ const POLL: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Update {
     pub sources: Sources,
-    /// inalterm's settings.toml (defaults when there is none).
+    /// RustyPad's settings.toml (defaults when there is none).
     pub settings: Settings,
-    /// Why inalterm's settings.toml can't be read right now (`settings` are then the last good ones).
+    /// Why RustyPad's settings.toml can't be read right now (`settings` are then the last good ones).
     pub settings_error: Option<String>,
 }
 
@@ -141,12 +141,12 @@ impl Reader {
     }
 }
 
-/// `theme_arg` is `--theme`: rustyfiles' light/dark/black choice as it started inalterm. It is used while rustyfiles'
+/// `theme_arg` is `--theme`: rustyfiles' light/dark/black choice as it started RustyPad. It is used while rustyfiles'
 /// settings.toml can't be found; when the file is there, the file wins. `first` is what the caller already shows.
 pub fn watch(theme_arg: Option<ThemePref>, first: Update) -> mpsc::Receiver<Update> {
     let (mut tx, rx) = mpsc::channel::<Update>(1);
     thread::Builder::new()
-        .name("inalterm-look".into())
+        .name("RustyPad-look".into())
         .spawn(move || {
             let mut reader = Reader::new(theme_arg);
             let mut prev = first;

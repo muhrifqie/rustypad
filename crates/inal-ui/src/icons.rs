@@ -1,5 +1,5 @@
 //! Icons: the full Lucide set bundled by gpui-kit (`gpui_kit::assets::AllAssets` must be the app's asset source), and
-//! the names inalterm gives the ones it uses, so a later swap of a glyph is one line here.
+//! the names RustyPad gives the ones it uses, so a later swap of a glyph is one line here.
 
 use gpui_kit::{Hsla, Pixels, Styled, Svg, svg};
 
@@ -10,7 +10,7 @@ pub fn icon(name: IconName, size: Pixels, color: Hsla) -> Svg {
     svg().path(name.path()).size(size).flex_none().text_color(color)
 }
 
-/// What inalterm draws where.
+/// What RustyPad draws where.
 pub mod names {
     use super::IconName;
 

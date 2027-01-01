@@ -3,7 +3,7 @@
 //! something still moves (`Motion::running`, `Fade::moving`): an idle window requests no frames.
 //!
 //! Every function that starts a motion takes `animate: bool` and, when it is false, goes to the end state at once.
-//! Pass `Theme::get(cx).animate()` (rustyfiles' or inalterm's Animations setting, "system" asks Windows).
+//! Pass `Theme::get(cx).animate()` (rustyfiles' or RustyPad's Animations setting, "system" asks Windows).
 //!
 //! The usual shape in a view: keep a `Clock` and the `Motion`s, and in `render`
 //! ```ignore

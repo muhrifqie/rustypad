@@ -1,4 +1,4 @@
-//! rustyfiles' palette, so inalterm looks like a part of it. Copied from HyperTask (same author, MIT), which copied it
+//! rustyfiles' palette, so RustyPad looks like a part of it. Copied from HyperTask (same author, MIT), which copied it
 //! from rustyfiles `crates/rf-app/src/theme.rs` (`Palette::light`, `dark`, `black`). Keep them in step.
 
 use gpui_kit::{Hsla, rgb};
@@ -16,7 +16,7 @@ pub fn hexa(c: u32, a: f32) -> Hsla {
 }
 
 /// The keys are the ones a rustyfiles `theme.toml` can set (docs/themes.md there), so a user's theme folder colours
-/// inalterm too.
+/// RustyPad too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,

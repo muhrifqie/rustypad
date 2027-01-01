@@ -1,5 +1,5 @@
-//! How inalterm looks: rustyfiles' palette, its light/dark/black choice, accent, window material (HyperGlass included)
-//! and theme folder, with inalterm's own overrides. Copied from HyperTask's `look` and adapted.
+//! How RustyPad looks: rustyfiles' palette, its light/dark/black choice, accent, window material (HyperGlass included)
+//! and theme folder, with RustyPad's own overrides. Copied from HyperTask's `look` and adapted.
 
 pub mod accent;
 pub mod kit;
