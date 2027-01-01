@@ -50,13 +50,17 @@ async function create(request, env) {
   // RustyPad names the note itself: the name and the key both come from the link's code, which never gets here
   const id = url.searchParams.get("id") ?? newId();
   if (!ID.test(id)) return json({ error: "id" }, 400);
-  const expires = seconds && Date.now() + seconds * 1000;
+  const created = Date.now();
+  const expires = seconds && created + seconds * 1000;
   const stored = await env.NOTES.getByName(id).put(data, {
+    created,
+    size: data.byteLength,
+    opens: 0,
     expires,
     once: url.searchParams.get("once") === "1",
     password: url.searchParams.get("password") === "1",
   });
-  return stored ? json({ id, expires }, 201) : json({ error: "taken" }, 409);
+  return stored ? json({ id, created, expires }, 201) : json({ error: "taken" }, 409);
 }
 
 /** Everything lives under /t, so that it fits beside WaroengMail on one domain; links from before that go on to it. */
@@ -121,6 +125,7 @@ export class Note extends DurableObject {
       if (!about) return null;
       const data = await this.ctx.storage.get("data");
       if (about.once) await this.revoke();
+      else await this.ctx.storage.put("about", { ...about, opens: (about.opens ?? 0) + 1, last: Date.now() });
       return data;
     });
   }

@@ -31,8 +31,6 @@
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4z"/><path d="M8 9h8M8 12h5"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
-  <symbol id="i-rows" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
 </svg>
@@ -49,13 +47,19 @@
 </header>
 
 <main>
-  <div class="band" aria-hidden="true"></div>
+  <div class="hero">
+  <div class="band" aria-hidden="true">
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+      <path class="side" d="M0 0 52 52 0 100zM100 0 48 52 100 100z"/>
+      <path class="front" d="M0 100 46 50Q50 46 54 50L100 100z"/>
+      <path class="flap" d="M0 0H100L54 62Q50 67 46 62z"/>
+    </svg>
+    <div class="airmail"></div>
+  </div>
   <section class="top">
     <div>
       <h1 id="tab">Memuat…</h1>
-      <p id="lead" hidden>Tulis di RustyPad, kirim tautannya, dan hanya pemegang tautan yang bisa membacanya.</p>
-      <p class="facts"><span><svg class="i"><use href="#i-rows"/></svg><span id="size"></span></span><span><svg class="i"><use href="#i-clock"/></svg><span id="until"></span></span></p>
-    </div>
+      <p id="lead">Dikirim dari RustyPad. Hanya pemegang tautan ini yang bisa membacanya.</p>
     <div id="acts" class="acts" hidden>
     <span class="drop">
       <button id="save" class="tool" aria-haspopup="true" aria-expanded="false" title="Unduh"><svg class="i"><use href="#i-save"/></svg><span>Unduh</span><svg class="i small"><use href="#i-down"/></svg></button>
@@ -67,6 +71,36 @@
     </span>
     <button id="copy" class="main"><svg class="i"><use href="#i-copy"/></svg><span id="copy-label">Salin semua</span></button>
     </div>
+    </div>
+    <div class="postage" aria-hidden="true">
+      <svg class="stamp" viewBox="0 0 132 156">
+        <mask id="edge"><rect width="132" height="156" fill="#fff"/><rect width="132" height="156" fill="none" stroke="#000" stroke-width="7" stroke-linecap="round" stroke-dasharray="0 12"/></mask>
+        <rect width="132" height="156" fill="#fff" mask="url(#edge)"/>
+        <rect x="11" y="11" width="110" height="134" fill="#2c62b8"/>
+        <text x="18" y="26">WaroengMail</text><text x="114" y="138" text-anchor="end">Rp0</text>
+        <g fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M38 40h38l16 16v58H38z" fill="#fff" fill-opacity=".18"/><path d="M76 40v16h16M48 58h16M48 70h34"/>
+          <path d="M57 88v-5a8 8 0 0 1 16 0v5"/><rect x="52" y="88" width="26" height="18" rx="3" fill="#fff"/>
+        </g>
+      </svg>
+      <svg class="postmark" viewBox="0 0 160 160">
+        <defs><path id="ring" d="M80 80m-58 0a58 58 0 1 1 116 0a58 58 0 1 1-116 0"/></defs>
+        <circle cx="80" cy="80" r="76" stroke-width="3"/><circle cx="80" cy="80" r="46" stroke-width="2"/>
+        <text class="ring"><textPath href="#ring" textLength="352">WAROENGMAIL ✉ TEKS LEWAT TAUTAN ✉ </textPath></text>
+        <text id="day" x="80" y="88" class="day"></text><text id="month" x="80" y="107" class="month"></text>
+      </svg>
+    </div>
+  </section>
+  </div>
+
+  <section id="facts" class="facts" aria-label="Rincian tautan" hidden>
+    <dl>
+      <div hidden><dt>Dibuat</dt><dd id="made"></dd><dd id="made-note"></dd></div>
+      <div hidden><dt>Berlaku sampai</dt><dd id="until"></dd><dd id="until-note"></dd></div>
+      <div hidden><dt>Dibuka</dt><dd id="opens"></dd><dd id="opens-note"></dd></div>
+      <div hidden><dt>Isi</dt><dd id="size"></dd><dd id="size-note"></dd></div>
+      <div hidden><dt>Kunci</dt><dd id="lock"></dd><dd id="lock-note"></dd></div>
+    </dl>
   </section>
 
   <section id="panel" class="panel" aria-label="Isi teks">

@@ -5,7 +5,7 @@
 /* the colours of WaroengMail (repo waroengmail, web/src/app.css), light and dark */
 :root {
   color-scheme: light;
-  --desk: #f5f5f6; --band: #e9e8ed; --window: #fff; --card: #f8f7fa; --line: rgb(0 0 0 / .09); --hover: rgb(0 0 0 / .05);
+  --desk: #f5f5f6; --band: #e9e3f5; --fold: #f3effb; --fold-side: #e1d9f1; --fold-front: #d9cfec; --rule: #e4e3e8; --post: #d9475a; --window: #fff; --card: #f8f7fa; --line: rgb(0 0 0 / .09); --hover: rgb(0 0 0 / .05);
   --text: rgb(0 0 0 / .9); --quiet: rgb(0 0 0 / .62); --faint: rgb(0 0 0 / .45); --cipher: rgb(0 0 0 / .2);
   --accent: #6b3fd4; --on: #fff; --tint: #eee8fc; --row-hover: #f7f6f9; --row-at: #f5f1fd; --bad: #c42b1c; --note: #1a7f37;
   --used: #6b737d; --dead: #c62828; --active: #1a7f37;
@@ -15,7 +15,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --desk: #111113; --band: #19181e; --window: #1b1b1e; --card: #27262c; --line: rgb(255 255 255 / .09); --hover: rgb(255 255 255 / .07);
+  --desk: #111113; --band: #1b1824; --fold: #242031; --fold-side: #1f1b2a; --fold-front: #2a2539; --rule: #313036; --post: #ef6b7a; --window: #1b1b1e; --card: #27262c; --line: rgb(255 255 255 / .09); --hover: rgb(255 255 255 / .07);
   --text: rgb(255 255 255 / .94); --quiet: rgb(255 255 255 / .7); --faint: rgb(255 255 255 / .46); --cipher: rgb(255 255 255 / .2);
   --accent: #b199ff; --on: #120c22; --tint: #2b2342; --row-hover: #222126; --row-at: #262233; --bad: #ff99a4; --note: #56d364;
   --used: #8b929c; --dead: #ff7b72; --active: #56d364;
@@ -24,7 +24,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --desk: #111113; --band: #19181e; --window: #1b1b1e; --card: #27262c; --line: rgb(255 255 255 / .09); --hover: rgb(255 255 255 / .07);
+    --desk: #111113; --band: #1b1824; --fold: #242031; --fold-side: #1f1b2a; --fold-front: #2a2539; --rule: #313036; --post: #ef6b7a; --window: #1b1b1e; --card: #27262c; --line: rgb(255 255 255 / .09); --hover: rgb(255 255 255 / .07);
     --text: rgb(255 255 255 / .94); --quiet: rgb(255 255 255 / .7); --faint: rgb(255 255 255 / .46); --cipher: rgb(255 255 255 / .2);
     --accent: #b199ff; --on: #120c22; --tint: #2b2342; --row-hover: #222126; --row-at: #262233; --bad: #ff99a4; --note: #56d364;
     --used: #8b929c; --dead: #ff7b72; --active: #56d364;
@@ -48,20 +48,40 @@ main > section { position: relative; width: min(860px, 100% - 40px); margin: 0 a
 .nav nav > * { padding: 7px 12px; border: 0; border-radius: 7px; background: none; color: var(--quiet); text-decoration: none; }
 .nav nav > :hover { background: var(--hover); color: var(--text); }
 
-/* two drawn layers that only slide, so the graphics card does all the work */
-.band { position: absolute; top: 0; left: 0; right: 0; height: 330px; overflow: hidden; background: var(--band); border-bottom: 1px solid var(--line); }
-.band::before, .band::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: calc(100% + 1600px); background: url("/t/waves.svg") 0 0 / 1600px 100%; animation: drift 90s linear infinite; }
-.band::after { background-image: url("/t/waves-violet.svg"); animation-duration: 55s; animation-direction: reverse; }
-@keyframes drift { to { transform: translateX(-1600px); } }
+/* the back of an envelope, closed by an airmail edge, as on WaroengMail */
+.hero { position: relative; isolation: isolate; }
+.band { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: var(--band); }
+.band svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.side { fill: var(--fold-side); }
+.front { fill: var(--fold-front); }
+.flap { fill: var(--fold); animation: fold .7s cubic-bezier(.3, 0, .15, 1) backwards; }
+@keyframes fold { from { transform: scaleY(0); } }
+.airmail { position: absolute; bottom: 0; left: 0; width: calc(100% + 64px); height: 9px; background: repeating-linear-gradient(90deg, var(--accent) 0 16px, var(--window) 16px 32px, var(--post) 32px 48px, var(--window) 48px 64px); transform: skewX(-35deg); animation: airmail 9s linear infinite; }
+@keyframes airmail { to { transform: translateX(-64px) skewX(-35deg); } }
 
-.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 56px 0 26px; }
-.top > div:first-child { min-width: 0; }
-.top h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.12; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 40px; width: min(860px, 100% - 40px); margin: 0 auto; padding: 46px 0 54px; }
+.top > div:first-child { min-width: 0; flex: 1; }
+.top h1 { font-size: clamp(28px, 4vw, 42px); line-height: 1.12; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
 #lead { max-width: 46ch; margin-top: 12px; font-size: 17px; color: var(--quiet); }
-.facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 12px; color: var(--quiet); }
-.facts > span { display: flex; align-items: center; gap: 7px; }
-.facts > span:has(span:empty) { display: none; }
-.acts { display: flex; gap: 8px; flex: none; }
+.postage { position: relative; flex: none; width: 232px; height: 186px; }
+.stamp { position: absolute; top: 0; right: 0; width: 148px; height: 175px; transform: rotate(3deg); }
+.stamp text { fill: #fff; font-size: 9.5px; font-weight: 600; }
+.postmark { position: absolute; bottom: 0; left: 0; width: 118px; height: 118px; fill: none; stroke: var(--text); transform: rotate(-11deg); opacity: .86; animation: stamp .38s .35s cubic-bezier(.3, 0, .2, 1) backwards; }
+.postmark text { fill: var(--text); stroke: none; font-weight: 600; text-anchor: middle; }
+.postmark .ring { font-size: 13.5px; text-anchor: start; }
+.postmark .day { font-size: 42px; letter-spacing: -.03em; }
+.postmark .month { font-size: 14px; }
+@keyframes stamp { from { opacity: 0; transform: rotate(-4deg) scale(1.5); } }
+
+/* all that is known about the link, in one ruled strip */
+.facts { margin-top: 28px; }
+.facts dl { display: flex; flex-wrap: wrap; gap: 1px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--rule); }
+.facts dl > div { flex: 1 1 148px; padding: 13px 16px; background: var(--window); }
+.facts dt, .facts dd { margin: 0; font-size: 13px; color: var(--quiet); }
+.facts dt + dd { margin: 2px 0 1px; font-size: 15px; font-weight: 600; color: var(--text); }
+.facts + .panel { margin-top: 14px; }
+
+.acts { display: flex; gap: 8px; margin-top: 22px; }
 .acts > .main, .acts .drop > .tool { height: 42px; padding: 0 18px; margin: 0; border-radius: 8px; }
 .acts .drop > .tool { background: var(--window); border: 1px solid var(--line); color: var(--text); }
 .acts .drop > .tool:hover { border-color: var(--accent); color: var(--accent); }
@@ -225,8 +245,10 @@ button:disabled { opacity: .45; cursor: default; }
   .nav .wide { height: 56px; }
   .nav nav > * { padding: 7px 8px; }
   .nav nav > button { display: none; }
-  .band { height: 300px; }
-  .top { flex-direction: column; align-items: stretch; gap: 20px; padding: 34px 0 18px; }
+  .top { padding: 32px 0 40px; }
+  .postage { display: none; }
+  .facts { margin-top: 20px; }
+  .facts dl > div { flex-basis: 40%; }
   .acts { display: grid; grid-template-columns: auto 1fr; }
   .acts > .main, .acts .drop > .tool { width: 100%; height: 46px; }
   .menu { left: 0; right: auto; width: 200px; }
@@ -276,4 +298,4 @@ button:disabled { opacity: .45; cursor: default; }
 
   .gate form .main, .gate input { height: 46px; font-size: 16px; }
 }
-@media (prefers-reduced-motion: reduce) { .said, .ask .i { transition: none; } .band::before, .band::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .said, .ask .i { transition: none; } .airmail, .flap, .postmark { animation: none; } }

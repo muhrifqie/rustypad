@@ -469,7 +469,8 @@ function show() {
   const lines = put(note.text);
   const rows = cells(lines);
   $("once").hidden = !about.once;
-  if (about.once) stopClock("Sekali buka, sudah terpakai");
+  details(true);
+  fact("size", "", `${number(note.text.length)} huruf, ${bytes(new TextEncoder().encode(note.text).length)}`);
   $("views").hidden = !rows;
   for (const b of document.querySelectorAll(".of-table")) b.hidden = !rows;
   if (rows) {
@@ -483,22 +484,54 @@ function show() {
 
 // ---- how long the link still works
 
-let clock;
-function stopClock(text = "") {
-  clearInterval(clock);
-  $("until").textContent = text;
+const date = (at) => new Date(at).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+const hour = (at) => new Date(at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+const bytes = (n) => (n < 1024 ? `${n} byte` : n < 1048576 ? `${number(+(n / 1024).toFixed(1))} KB` : `${number(+(n / 1048576).toFixed(1))} MB`);
+
+function length(ms) {
+  const minutes = Math.max(0, Math.round(ms / 60000));
+  const [days, hours] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60)];
+  if (days) return days < 7 && hours ? `${days} hari ${hours} jam` : `${days} hari`;
+  return hours ? `${hours} jam ${minutes % 60} menit` : `${minutes} menit`;
+}
+const ago = (at) => (Date.now() - at < 60000 ? "baru saja" : `${length(Date.now() - at)} lalu`);
+
+function fact(id, text, note = "") {
+  $("facts").hidden = false;
+  $(id).parentElement.hidden = false;
+  $(id).textContent = text;
+  $(`${id}-note`).textContent = note;
 }
 
-function startClock(expires) {
-  if (!expires) return stopClock("Tanpa batas waktu");
+let clock;
+function stopClock() {
+  clearInterval(clock);
+  $("facts").hidden = true;
+}
+
+/** What is known about the link; `opened` once the text is on the page. */
+function details(opened) {
+  clearInterval(clock);
   const tick = () => {
-    const minutes = Math.max(0, Math.ceil((expires - Date.now()) / 60000));
-    const [days, hours] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60)];
-    const left = days ? `${days} hari ${hours} jam` : hours ? `${hours} jam ${minutes % 60} menit` : `${minutes} menit`;
-    $("until").textContent = minutes ? `Berlaku ${left} lagi` : "Masa berlaku habis";
+    if (about.created) fact("made", date(about.created), `${hour(about.created)}, ${ago(about.created)}`);
+    if (about.once) fact("until", "Sekali buka", opened ? "sudah hangus" : "hangus begitu dibuka");
+    else if (!about.expires) fact("until", "Tanpa batas", "sampai dicabut");
+    else fact("until", date(about.expires), `${hour(about.expires)}, ${about.expires > Date.now() ? `${length(about.expires - Date.now())} lagi` : "sudah habis"}`);
   };
   tick();
   clock = setInterval(tick, 20000);
+  if (about.opens !== undefined && !about.once) {
+    const count = about.opens + (opened ? 1 : 0);
+    fact("opens", count ? `${number(count)} kali` : "Belum pernah", about.last ? `sebelumnya ${ago(about.last)}` : opened ? "ini yang pertama" : "");
+  }
+  if (!opened && about.size) fact("size", bytes(about.size), "masih terkunci");
+  fact("lock", about.password ? "Kata sandi" : "Lewat tautan", about.password ? "dan tautannya" : "tanpa kata sandi");
+  postmark(new Date(about.created || Date.now()));
+}
+
+function postmark(day) {
+  $("day").textContent = day.getDate();
+  $("month").textContent = day.toLocaleDateString("id-ID", { month: "short", year: "numeric" }).toUpperCase();
 }
 
 // ---- out of the page: clipboard and files
@@ -614,11 +647,12 @@ function keys(e) {
 
 function welcome() {
   name("Kirim teks lewat tautan");
-  $("lead").hidden = false;
+  $("lead").textContent = "Tulis di RustyPad, kirim tautannya, dan hanya pemegang tautan yang bisa membacanya.";
   $("panel").hidden = true;
 }
 
 async function start() {
+  postmark(new Date());
   if (!id && !code) return welcome();
   scramble();
   if (code) {
@@ -636,7 +670,7 @@ async function start() {
   } catch {
     return gate("Gagal memuat", "Cek koneksi internet, lalu muat ulang halaman ini.", "off");
   }
-  startClock(about.expires);
+  details(false);
   if (!about.password && !about.once) return open();
   const once = "Setelah dibuka, tautan ini langsung hangus. Buka kalau sudah siap menyalin.";
   gate(about.once ? "Teks sekali buka" : "Teks berkata sandi", about.once ? once : "Minta kata sandinya ke pengirim.");

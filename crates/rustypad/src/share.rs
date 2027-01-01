@@ -35,6 +35,27 @@ pub struct Link {
     /// A link that opens once was opened.
     #[serde(default)]
     pub used: bool,
+    /// When it was made; 0 for links from before this was kept.
+    #[serde(default)]
+    pub created: u64,
+    #[serde(default)]
+    pub bytes: usize,
+    /// How often it was opened, and when last, as the service last told.
+    #[serde(default)]
+    pub opens: u32,
+    #[serde(default)]
+    pub last: u64,
+}
+
+/// What the service knows about a link.
+#[derive(Deserialize)]
+pub struct Seen {
+    #[serde(default)]
+    pub created: u64,
+    #[serde(default)]
+    pub opens: u32,
+    #[serde(default)]
+    pub last: u64,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -86,7 +107,7 @@ mod real {
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
 
-    use super::{Book, Link, MAX_BYTES, Parcel, file, handed_over};
+    use super::{Book, Link, MAX_BYTES, Parcel, Seen, file, handed_over};
 
     /// The page that opens the link derives the key the same way.
     const ROUNDS: std::num::NonZeroU32 = std::num::NonZeroU32::new(600_000).unwrap();
@@ -214,6 +235,8 @@ mod real {
     #[derive(serde::Deserialize)]
     struct Made {
         id: String,
+        #[serde(default)]
+        created: u64,
         expires: u64,
     }
 
@@ -240,6 +263,10 @@ mod real {
             once,
             password,
             used: false,
+            created: if made.created > 0 { made.created } else { crate::history::now() },
+            bytes: parcel.text.len(),
+            opens: 0,
+            last: 0,
         })
     }
 
@@ -247,17 +274,22 @@ mod real {
         agent().delete(&format!("{address}/api/notes/{id}")).header("Authorization", &format!("Bearer {token}")).call().map(|_| ()).map_err(say)
     }
 
-    /// The links among `ids` that the service no longer has.
-    pub fn refresh(address: &str, ids: &[String]) -> Vec<String> {
+    /// What the service knows about each link, `None` for one it no longer has. Links it doesn't answer for are left out.
+    pub fn refresh(address: &str, ids: &[String]) -> Vec<(String, Option<Seen>)> {
         let agent = agent();
-        let gone = |id: &&String| matches!(agent.get(&format!("{address}/api/notes/{id}")).call(), Err(ureq::Error::StatusCode(404)));
-        ids.iter().filter(gone).cloned().collect()
+        let ask = |id: &String| match agent.get(&format!("{address}/api/notes/{id}")).call() {
+            Ok(mut answer) => Some((id.clone(), Some(serde_json::from_str(&answer.body_mut().read_to_string().ok()?).ok()?))),
+            Err(ureq::Error::StatusCode(404)) => Some((id.clone(), None)),
+            Err(_) => None,
+        };
+        // a few at a time
+        ids.chunks(8).flat_map(|some| std::thread::scope(|s| some.iter().map(|id| s.spawn(move || ask(id))).collect::<Vec<_>>().into_iter().filter_map(|t| t.join().ok().flatten()).collect::<Vec<_>>())).collect()
     }
 }
 
 #[cfg(not(windows))]
 mod absent {
-    use super::{Book, Link, Parcel};
+    use super::{Book, Link, Parcel, Seen};
 
     const ONLY: &str = "Berbagi hanya jalan di aplikasi Windows";
 
@@ -274,7 +306,7 @@ mod absent {
     pub fn revoke(_: &str, _: &str, _: &str) -> Result<(), String> {
         Err(ONLY.into())
     }
-    pub fn refresh(_: &str, _: &[String]) -> Vec<String> {
+    pub fn refresh(_: &str, _: &[String]) -> Vec<(String, Option<Seen>)> {
         Vec::new()
     }
 }

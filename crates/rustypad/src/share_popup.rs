@@ -1,20 +1,21 @@
-//! The tab that makes share links and lists the ones still open.
+//! The popup that makes share links and lists the ones still open.
 
 use std::time::Duration;
 
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_panes::PaneItem;
 use inal_ui::icons::{IconName, icon};
 use inal_ui::look::Palette;
+use inal_ui::widgets::icon_button;
 use inal_ui::{TEXT, Theme, ui};
 
 use crate::share::{self, Book, LIVES, Link, Parcel};
+use crate::motion::{Enter, enter};
 use crate::{float, history};
 
-const PAGE: f32 = 720.;
+const WIDTH: f32 = 680.;
 
 /// What there is to share: the whole text, and the selected lines when there are any.
 pub struct Goods {
@@ -30,7 +31,9 @@ enum Busy {
     Revoking,
 }
 
-pub struct SharePage {
+pub struct ShareClosed;
+
+pub struct SharePopup {
     focus: FocusHandle,
     scroll: ScrollHandle,
     goods: Goods,
@@ -47,13 +50,15 @@ pub struct SharePage {
     _subs: [Subscription; 2],
 }
 
-impl Focusable for SharePage {
+impl EventEmitter<ShareClosed> for SharePopup {}
+
+impl Focusable for SharePopup {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
 }
 
-impl SharePage {
+impl SharePopup {
     pub fn new(goods: Goods, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let password = cx.new(|cx| InputState::new(window, cx).placeholder("Kosongkan kalau tidak perlu").masked(true));
         let subs = [cx.subscribe(&password, |_, _, _: &InputEvent, cx| cx.notify()), cx.observe_global::<Theme>(|_, cx| cx.notify())];
@@ -73,18 +78,15 @@ impl SharePage {
             _subs: subs,
         };
         page.read(cx);
+        window.focus(&page.focus, cx);
         page
     }
 
-    pub fn offer(&mut self, goods: Goods, cx: &mut Context<Self>) {
-        self.part = goods.part.is_some();
-        self.goods = goods;
-        self.made = None;
-        self.error = None;
-        if !self.book.ready() && self.busy.is_none() {
-            self.read(cx);
+    /// Not while a link is being made or revoked: its outcome still has to be written down.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.busy, Some(Busy::Making | Busy::Revoking)) {
+            cx.emit(ShareClosed);
         }
-        cx.notify();
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -99,16 +101,28 @@ impl SharePage {
                     Err(e) => this.error = Some(e),
                 }
                 cx.notify();
-                let ids = this.book.links.iter().filter(|l| l.once && !l.used).map(|l| l.id.clone()).collect::<Vec<_>>();
+                let ids = this.book.links.iter().filter(|l| !l.used).map(|l| l.id.clone()).collect::<Vec<_>>();
                 (this.book.address.clone(), ids)
             });
             let Ok((address, ids)) = once else { return };
             if ids.is_empty() {
                 return;
             }
-            let gone = cx.background_executor().spawn(async move { share::refresh(&address, &ids) }).await;
+            let seen = cx.background_executor().spawn(async move { share::refresh(&address, &ids) }).await;
             let _ = this.update(cx, |this, cx| {
-                this.book.links.iter_mut().filter(|l| gone.contains(&l.id)).for_each(|l| l.used = true);
+                for (id, seen) in seen {
+                    let Some(link) = this.book.links.iter_mut().find(|l| l.id == id) else { continue };
+                    match seen {
+                        Some(seen) => {
+                            (link.opens, link.last) = (seen.opens, seen.last);
+                            link.created = if seen.created > 0 { seen.created } else { link.created };
+                        }
+                        None => link.used = true,
+                    }
+                }
+                if this.busy.is_none() {
+                    this.keep();
+                }
                 cx.notify();
             });
         })
@@ -266,14 +280,29 @@ impl SharePage {
 
     fn render_link(&self, i: usize, link: &Link, p: &Palette, cx: &mut Context<Self>) -> Div {
         let sure = self.sure.as_ref().is_some_and(|(was, _)| *was == link.id);
-        let until = match link.expires {
-            0 => "sampai dicabut".into(),
-            at => format!("sampai {}", history::when(at, history::now(), history::offset())),
-        };
-        let mut about = vec![format!("{} baris", link.lines)];
-        about.push(if link.used { "sudah dibuka".into() } else if link.once { format!("sekali buka, {until}") } else { until });
-        if link.password {
-            about.push("berkata sandi".into());
+        let when = |at| history::when(at, history::now(), history::offset());
+        let mut what = vec![format!("{} baris", link.lines)];
+        if link.bytes > 0 {
+            what.push(size(link.bytes));
+        }
+        what.push(if link.password { "pakai kata sandi" } else { "tanpa kata sandi" }.into());
+        let mut times = Vec::new();
+        if link.created > 0 {
+            times.push(("Dibuat", when(link.created)));
+        }
+        times.push(("Berlaku", match (link.used, link.once, link.expires) {
+            (true, true, _) => "sudah dibuka, hangus".into(),
+            (true, false, _) => "sudah tidak ada".into(),
+            (_, true, _) => "sekali buka".into(),
+            (_, _, 0) => "sampai dicabut".into(),
+            (.., at) => format!("sampai {}", when(at)),
+        }));
+        if !link.once {
+            times.push(("Dibuka", match link.opens {
+                0 => "belum pernah".into(),
+                n if link.last > 0 => format!("{n} kali, terakhir {}", when(link.last)),
+                n => format!("{n} kali"),
+            }));
         }
         let (id, used) = (link.id.clone(), link.used);
         let label = if used { "Hapus" } else if sure { "Klik lagi untuk cabut" } else { "Cabut" };
@@ -289,8 +318,11 @@ impl SharePage {
                 div()
                     .flex_1()
                     .min_w(ui(150.))
-                    .child(div().truncate().child(link.name.clone()))
-                    .child(div().text_size(ui(11.5)).text_color(p.text_secondary).child(about.join(" · "))),
+                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(link.name.clone()))
+                    .child(div().text_size(ui(11.5)).text_color(p.text_secondary).child(what.join(", ")))
+                    .child(div().mt(ui(5.)).flex().flex_wrap().gap_x(ui(16.)).gap_y(ui(2.)).text_size(ui(11.5)).children(times.into_iter().map(|(label, text)| {
+                        div().flex().gap(ui(5.)).child(div().text_color(p.text_secondary).child(label)).child(text)
+                    }))),
             )
             .when(!used, |d| d.child(self.copy_button(("copy-link", i), &link.url, false, cx)))
             .child(
@@ -298,6 +330,14 @@ impl SharePage {
                     .when(sure, |d| d.border_color(p.danger).text_color(p.danger))
                     .on_click(cx.listener(move |this, _, _, cx| this.revoke(id.clone(), used, cx))),
             )
+    }
+}
+
+fn size(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} byte"),
+        1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.).replace('.', ","),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.).replace('.', ","),
     }
 }
 
@@ -313,19 +353,6 @@ fn edge(p: &Palette) -> Hsla {
     Hsla { a: p.border.a.max(0.14), ..p.border }
 }
 
-fn heading(p: &Palette, title: &'static str, glyph: IconName) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(ui(8.))
-        .h(ui(38.))
-        .text_size(ui(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_secondary)
-        .child(icon(glyph, ui(14.), p.accent))
-        .child(title.to_uppercase())
-}
-
 fn line(p: &Palette, label: &'static str, hint: impl Into<SharedString>, control: impl IntoElement) -> Div {
     div().flex().flex_wrap().items_center().justify_between().gap(ui(10.)).px(ui(14.)).py(ui(10.)).child(
         div().min_w(ui(150.)).max_w_full().child(label).child(div().truncate().text_size(ui(11.5)).text_color(p.text_secondary).child(hint.into())),
@@ -333,8 +360,8 @@ fn line(p: &Palette, label: &'static str, hint: impl Into<SharedString>, control
     .child(control)
 }
 
-impl Render for SharePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for SharePopup {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *Theme::get(cx).palette();
         let waiting = !self.book.ready() && self.busy != Some(Busy::Reading);
         let notice = |color: Hsla, text: SharedString| {
@@ -354,57 +381,81 @@ impl Render for SharePage {
         });
         let rows: Vec<_> = self.book.links.iter().enumerate().map(|(i, l)| self.render_link(i, l, &p, cx)).collect();
         let empty = rows.is_empty();
-        div()
-            .id("share-page")
-            .track_focus(&self.focus)
+        let view = window.viewport_size();
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(ui(10.))
+            .px(ui(18.))
+            .pt(ui(14.))
+            .pb(ui(10.))
+            .child(icon(IconName::ExternalLink, ui(16.), p.accent))
+            .child(div().flex_1().text_size(ui(16.)).font_weight(FontWeight::MEDIUM).child("Bagikan lewat tautan"))
+            .child(icon_button("share-close", IconName::X).tooltip("Tutup").keys("escape").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
+        let body = div()
+            .id("share-body")
             .track_scroll(&self.scroll)
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
-            .bg(Theme::get(cx).terminal_background())
+            .px(ui(18.))
+            .pb(ui(18.))
+            .flex()
+            .flex_col()
+            .when(waiting, |d| d.child(notice(p.accent, "Layanan berbagi belum dipasang, jadi tautan belum bisa dibuat.".into()).mt(px(0.)).mb(ui(10.))))
+            .child(self.render_form(&p, cx).flex_none())
+            .when_some(self.error.clone(), |d, e| d.child(notice(p.danger, e.into()).flex_none()))
+            .children(made.map(Styled::flex_none))
+            .child(
+                div().flex().flex_none().items_center().gap(ui(8.)).h(ui(40.)).mt(ui(4.)).font_weight(FontWeight::MEDIUM).child("Tautan aktif").when(!empty, |d| {
+                    d.child(div().font_weight(FontWeight::NORMAL).text_color(p.text_secondary).child(rows.len().to_string()))
+                }),
+            )
+            .child(card(&p).flex_none().children(rows).when(empty, |d| {
+                d.child(div().px(ui(14.)).py(ui(14.)).text_color(p.text_secondary).child("Belum ada. Tautan yang dibuat muncul di sini dan bisa dicabut kapan saja."))
+            }));
+        let card = div()
+            .w(ui(WIDTH).min(view.width - ui(32.)))
+            .max_h(view.height - ui(48.))
+            .flex()
+            .flex_col()
+            .rounded(ui(10.))
+            .bg(Hsla { a: 1., ..p.card_bg })
+            .border_1()
+            .border_color(p.divider)
             .text_size(ui(TEXT))
             .text_color(p.text)
-            .child(
-                div().w_full().flex().justify_center().px(ui(20.)).pt(ui(14.)).pb(ui(28.)).child(
-                    div()
-                        .w_full()
-                        .max_w(ui(PAGE))
-                        .flex()
-                        .flex_col()
-                        .child(heading(&p, "Bagikan", IconName::ExternalLink))
-                        .when(waiting, |d| d.child(notice(p.accent, "Layanan berbagi belum dipasang, jadi tautan belum bisa dibuat.".into()).mt(px(0.)).mb(ui(10.))))
-                        .child(self.render_form(&p, cx))
-                        .when_some(self.error.clone(), |d, e| d.child(notice(p.danger, e.into())))
-                        .children(made)
-                        .child(heading(&p, "Tautan aktif", IconName::ListOrdered).mt(ui(8.)))
-                        .child(card(&p).children(rows).when(empty, |d| {
-                            d.child(div().px(ui(14.)).py(ui(14.)).text_color(p.text_secondary).child("Belum ada. Tautan yang dibuat muncul di sini dan bisa dicabut kapan saja."))
-                        })),
-                ),
-            )
-    }
-}
-
-/// The page as the pane group shows it.
-pub struct ShareItem(pub Entity<SharePage>);
-
-impl PaneItem for ShareItem {
-    fn view(&self) -> AnyView {
-        self.0.clone().into()
-    }
-
-    fn title(&self, _: &App) -> SharedString {
-        "Bagikan".into()
-    }
-
-    fn icon(&self, _: &App) -> Option<SharedString> {
-        Some(IconName::ExternalLink.path())
-    }
-
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.0.read(cx).focus_handle(cx)
-    }
-
-    fn persist_id(&self, _: &App) -> Option<String> {
-        Some(self.0.entity_id().as_u64().to_string())
+            .child(head)
+            .child(body);
+        div()
+            .id("share")
+            .track_focus(&self.focus)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0., 0., 0., if p.dark { 0.45 } else { 0.25 }))
+            .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                this.close(cx);
+            }))
+            // the password field turns the key into an action, the popup itself gets it as it is
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                cx.stop_propagation();
+                this.close(cx);
+            }))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                cx.stop_propagation();
+                if e.keystroke.key == "escape" {
+                    this.close(cx);
+                }
+            }))
+            .child(div().occlude().on_any_mouse_down(|_, _, cx| cx.stop_propagation()).child(enter("share-card", card, Enter::Down, cx)))
     }
 }

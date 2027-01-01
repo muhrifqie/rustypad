@@ -110,7 +110,7 @@ pub struct Workspace {
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
     pub(crate) guide: Option<(Entity<Guide>, Subscription)>,
     pub(crate) prefs: Option<(Entity<Prefs>, Subscription)>,
-    share: Option<Entity<crate::share_page::SharePage>>,
+    share: Option<(Entity<crate::share_popup::SharePopup>, Subscription)>,
     hints: hints::Hints,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
     stop_scan: Arc<AtomicBool>,
@@ -279,7 +279,6 @@ impl Workspace {
                 }
                 self.compares.retain(|(c, _)| open.contains(&c.entity_id()));
                 self.prefs.take_if(|(p, _)| !open.contains(&p.entity_id()));
-                self.share.take_if(|p| !open.contains(&p.entity_id()));
                 self.tabs.retain(|t| open.contains(&t.entity_id()));
                 self.tab_subs.retain(|(id, _)| open.contains(id));
                 self.sync_sides(cx);
@@ -1240,6 +1239,7 @@ impl Render for Workspace {
             .children(self.fonts.as_ref().map(|(f, _)| f.clone()))
             .children(self.palette.as_ref().map(|(p, _)| p.clone()))
             .children(self.guide.as_ref().map(|(g, _)| g.clone()))
+            .children(self.share.as_ref().map(|(s, _)| s.clone()))
             .children(popup)
             .when_some(toasts, |d, t| d.child(t))
             .when_some(question, |d, q| d.child(q))

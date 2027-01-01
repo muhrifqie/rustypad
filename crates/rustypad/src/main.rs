@@ -32,7 +32,7 @@ mod results;
 mod scroll;
 mod session;
 mod share;
-mod share_page;
+mod share_popup;
 mod smart;
 mod sound;
 mod state;

@@ -10,7 +10,7 @@ use crate::keys;
 use crate::prefs::{EditFile, Prefs, PrefsItem};
 use crate::notes::Status;
 use crate::palette::{Entry, Palette, PaletteEvent};
-use crate::share_page::{Goods, ShareItem, SharePage};
+use crate::share_popup::{Goods, ShareClosed, SharePopup};
 use crate::text_tools::Tool;
 
 pub(crate) const TOOL_KEYS: [(Tool, &str); 8] = [
@@ -227,9 +227,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The page that shares the text in front, in a tab of its own; there is one.
+    /// The popup that shares the text in front.
     fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.share.is_some() {
+            return;
+        }
         self.palette = None;
+        self.guide = None;
         let goods = self.active_tab(cx).map(|tab| {
             let tab = tab.read(cx);
             let state = tab.state.read(cx);
@@ -254,16 +258,14 @@ impl Workspace {
             let part: String = rows.into_iter().map(|r| &whole[r]).collect();
             Goods { name: tab.title().to_string(), part: (!part.is_empty()).then(|| part.trim_end_matches(['\r', '\n']).to_string()), whole }
         });
-        if let Some((page, (pane, item))) = self.share.clone().and_then(|p| self.place_of(p.entity_id(), cx).map(|at| (p, at))) {
-            if let Some(goods) = goods {
-                page.update(cx, |page, cx| page.offer(goods, cx));
-            }
-            return self.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx));
-        }
         let goods = goods.unwrap_or_else(|| Goods { name: "Tanpa judul".into(), whole: String::new(), part: None });
-        let page = cx.new(|cx| SharePage::new(goods, window, cx));
-        self.share = Some(page.clone());
-        self.panes.update(cx, |p, cx| p.add_tab(Box::new(ShareItem(page)), window, cx));
+        let popup = cx.new(|cx| SharePopup::new(goods, window, cx));
+        let sub = cx.subscribe_in(&popup, window, |this, _, _: &ShareClosed, window, cx| {
+            this.share = None;
+            this.focus_editor(window, cx);
+            cx.notify();
+        });
+        self.share = Some((popup, sub));
         cx.notify();
     }
 
