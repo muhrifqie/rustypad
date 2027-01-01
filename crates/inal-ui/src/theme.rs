@@ -66,7 +66,7 @@ impl TerminalColors {
         } else {
             (
                 0x24292F,
-                0xFCFCFD,
+                0xFFFFFF,
                 [
                     0x24292F, 0xC9363E, 0x1F8A4C, 0x9A6700, 0x0969DA, 0x8250DF, 0x0F7B8A, 0x6E7781, // normal
                     0x57606A, 0xE5484D, 0x2DA44E, 0xBF8700, 0x218BFF, 0xA475F9, 0x1AA3B3, 0x8C959F, // bright
@@ -382,7 +382,7 @@ pub fn apply_kit(cx: &mut App) {
         let p = &look.palette;
         let editor = &mut Arc::make_mut(&mut kit.highlight_theme).style;
         editor.editor_active_line = Some(Hsla { a: if p.dark { 0.07 } else { 0.05 }, ..p.text });
-        editor.editor_gutter_background = Some(Hsla { a: 0.025, ..p.text });
+        editor.editor_gutter_background = Some(Hsla { a: if p.dark { 0.025 } else { 0. }, ..p.text });
         editor.editor_invisible = Some(Hsla { a: 0.28, ..p.text });
     });
 }

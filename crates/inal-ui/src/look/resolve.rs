@@ -63,10 +63,15 @@ pub fn resolve(s: &Sources, o: &Overrides, system_dark: bool) -> Look {
         ThemePref::System if system_dark => Palette::dark(accent),
         ThemePref::System => Palette::light(accent),
     };
-    let opaque = backdrop == Backdrop::Solid || !s.mica_supported;
-    if opaque && !black {
+    // light is white all over, which a material showing through would turn grey
+    let opaque = backdrop == Backdrop::Solid || !s.mica_supported || !p.dark;
+    if !p.dark {
+        p.window_bg = hex(0xFFFFFF);
+        p.content_bg = hex(0xFFFFFF);
+        p.card_bg = hex(0xFFFFFF);
+    } else if opaque && !black {
         // Windows 11's plain window colour, as rustyfiles' "Solid" material
-        p.window_bg = if p.dark { hex(0x202020) } else { hex(0xF3F3F3) };
+        p.window_bg = hex(0x202020);
     }
     if black && !opaque {
         // black glass: a deep black veil over the backdrop instead of a wall (HyperGlass thins it further, see
@@ -114,6 +119,16 @@ mod tests {
         let s = with(RfLook::default());
         assert!(r(&s, true).palette.dark);
         assert!(!r(&s, false).palette.dark);
+    }
+
+    #[test]
+    fn light_is_white_whatever_the_material() {
+        for backdrop in [Backdrop::Glass, Backdrop::Mica, Backdrop::Solid] {
+            let l = r(&with(RfLook { theme: ThemePref::Light, backdrop, ..Default::default() }), true);
+            assert_eq!((l.palette.window_bg, l.palette.card_bg), (hex(0xFFFFFF), hex(0xFFFFFF)));
+            assert_eq!(l.material, WindowBackgroundAppearance::Opaque);
+            assert!(!l.glass);
+        }
     }
 
     #[test]

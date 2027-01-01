@@ -21,6 +21,8 @@ use crate::text_tools::Tool;
 
 const TITLE_LEFT_PAD: f32 = 12.;
 const CAPTION_BUTTONS_W: f32 = 3. * 34.;
+/// From the window's edge to the end of the menus.
+const MENUS_END: f32 = 350.;
 const TOOLBAR_HEIGHT: f32 = 46.;
 /// Counting characters walks the whole selection on every frame: past this many bytes its size is shown instead.
 const COUNT_LIMIT: usize = 1_000_000;
@@ -249,7 +251,7 @@ impl Workspace {
 
     pub(super) fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = *Theme::get(cx).palette();
-        let (title, dirty) = self.title(cx);
+        let (title, dirty) = (self.file_name(cx), self.title(cx).1);
         // gpui-kit's title bar never shrinks what it is given: the bar gets exactly the room left of the caption buttons
         let bar_w = (f32::from(window.viewport_size().width) - TITLE_LEFT_PAD - CAPTION_BUTTONS_W).max(0.);
         let any_open = self.popup.as_ref().is_some_and(|p| MENUS.iter().any(|(k, _)| *k == p.kind));
@@ -262,12 +264,12 @@ impl Workspace {
                     .relative()
                     // a hitbox of its own, so the title bar's drag area does not take the click
                     .occlude()
-                    .h(px(30.))
-                    .px(px(9.))
+                    .h(px(26.))
+                    .px(px(8.))
                     .flex()
                     .items_center()
                     .rounded(px(6.))
-                    .text_size(px(14.))
+                    .text_size(px(12.5))
                     .text_color(if open { p.text } else { p.text_secondary })
                     .when(open, |d| d.bg(p.pressed))
                     .hover(move |s| s.bg(p.hover).text_color(p.text))
@@ -289,11 +291,15 @@ impl Workspace {
                     .children(self.popup_under(kind, false, cx)),
             );
         }
+        // in the middle of the window, not of what the menus leave; a narrow window has no room for that
+        let window_w = TITLE_LEFT_PAD + bar_w + CAPTION_BUTTONS_W;
+        let title_right = if window_w - 2. * MENUS_END > 160. { MENUS_END - CAPTION_BUTTONS_W } else { 12. };
         TitleBar::new()
             .bg(p.titlebar_bg)
             .border_color(Hsla { a: 0.0, ..p.divider })
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_none()
                     .w(px(bar_w))
@@ -302,24 +308,31 @@ impl Workspace {
                     .h_full()
                     .items_center()
                     .gap(px(10.))
-                    .pr(px(12.))
                     .child(svg().path(LOGO).size(px(18.)).flex_none().text_color(p.accent))
                     .child(menus)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(MENUS_END - TITLE_LEFT_PAD))
+                            .right(px(title_right))
                             .flex()
                             .items_center()
                             .justify_center()
                             .gap(px(7.))
-                            .text_xs()
+                            .text_size(px(13.))
                             .text_color(p.text_secondary)
                             .when(dirty, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(p.accent)))
                             .child(div().min_w_0().truncate().child(title)),
                     ),
             )
             .into_any_element()
+    }
+
+    /// The active file's name alone: its tab and the taskbar tell the rest.
+    fn file_name(&self, cx: &App) -> SharedString {
+        self.active_tab(cx).map_or_else(|| "RustyPad".into(), |t| t.read(cx).title())
     }
 
     /// The active file's full path (or its name) and whether it has unsaved changes.
