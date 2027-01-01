@@ -120,6 +120,7 @@ impl Workspace {
             action("Ambil akun berikutnya", "Alat teks", "ctrl-alt-a", Box::new(keys::TakeAccount)),
             action("Cari akun dobel", "Alat teks", "ctrl-alt-e", Box::new(keys::FindDoubles)),
             action("Tutup tab", "Berkas", "ctrl-w", Box::new(keys::CloseTab)),
+            action("Sematkan atau lepas tab", "Berkas", "ctrl-alt-p", Box::new(keys::PinTab)),
             action("Urungkan", "Edit", "ctrl-z", Box::new(Undo)),
             action("Ulangi", "Edit", "ctrl-y", Box::new(Redo)),
             action("Pilih kata yang sama berikutnya", "Edit", "alt-j", Box::new(keys::SelectNext)),

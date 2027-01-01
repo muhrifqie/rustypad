@@ -110,6 +110,7 @@ impl Workspace {
                 })
                 .collect()
         };
+        let pinned = matches!(kind, PopupKind::Tab { pane, item, .. } if self.tab_at(pane, item, cx).is_some_and(|t| t.read(cx).pinned));
         let path = match kind {
             PopupKind::Tab { pane, item, .. } => {
                 let id = self.panes.read(cx).pane_items(pane).into_iter().find(|(i, _)| *i == item).map(|(_, i)| i.view().entity_id());
@@ -264,6 +265,13 @@ impl Workspace {
                         .separator()
                     });
                     let more = tabs.iter().filter(|t| t.0 == pane).count() > 1;
+                    let m = {
+                        let weak = weak.clone();
+                        m.item(PopupMenuItem::new(if pinned { "Lepas sematan" } else { "Sematkan tab" }).on_click(move |_, _, cx| {
+                            weak.update(cx, |this, cx| this.toggle_pin(pane, item, cx)).ok();
+                        }))
+                        .separator()
+                    };
                     let on_panes = |label: &'static str, f: fn(&mut inal_panes::PaneGroup, PaneId, ItemId, &mut Window, &mut Context<inal_panes::PaneGroup>)| {
                         let weak = weak.clone();
                         PopupMenuItem::new(label).on_click(move |_, window, cx| {

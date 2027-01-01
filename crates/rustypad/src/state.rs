@@ -48,6 +48,7 @@ pub struct SavedTab {
     pub bookmarks: Vec<usize>,
     /// Added to the text's size on its side of a split window.
     pub zoom: f32,
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

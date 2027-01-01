@@ -79,6 +79,8 @@ pub struct EditorTab {
     brackets: RangeDecorationCollection,
     pointed: Option<(u64, Range<usize>, bool)>,
     bookmarks: Bookmarks,
+    /// Kept at the left end of the tab bar.
+    pub pinned: bool,
     table: Option<(Entity<Table>, Subscription)>,
     _subs: Vec<Subscription>,
 }
@@ -145,6 +147,7 @@ impl EditorTab {
     /// What the last run left of the tab, apart from its text.
     pub fn restore(&mut self, saved: &SavedTab, cx: &mut Context<Self>) {
         self.place_caret(saved.caret, cx);
+        self.pinned = saved.pinned;
         if let Some((language, _)) = language::ALL.iter().find(|(l, _)| saved.language.as_deref() == Some(*l)) {
             self.set_language(language, cx);
         }
@@ -258,6 +261,7 @@ impl EditorTab {
             brackets,
             pointed: None,
             bookmarks,
+            pinned: false,
             table: None,
             _subs: subs,
         };
@@ -298,7 +302,7 @@ impl EditorTab {
 
     /// A new tab nobody has used: opening a file takes its place.
     pub fn is_untouched(&self, cx: &App) -> bool {
-        self.path.is_none() && self.state.read(cx).text().len() == 0 && self.twin(cx).is_none()
+        self.path.is_none() && self.state.read(cx).text().len() == 0 && self.twin(cx).is_none() && !self.pinned
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -554,6 +558,7 @@ impl EditorTab {
             language: self.picked.map(Into::into),
             bookmarks: self.bookmarks.0.borrow().iter().copied().collect(),
             zoom: self.zoom,
+            pinned: self.pinned,
         }
     }
 
@@ -1411,5 +1416,9 @@ impl PaneItem for TabItem {
     /// An accent dot in place of the icon: not saved yet.
     fn badge(&self, cx: &App) -> Option<TabBadge> {
         self.0.read(cx).is_dirty().then_some(TabBadge::Waiting)
+    }
+
+    fn pinned(&self, cx: &App) -> bool {
+        self.0.read(cx).pinned
     }
 }

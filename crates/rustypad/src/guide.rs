@@ -28,6 +28,7 @@ pub const GROUPS: [Group; 9] = [
         ("ctrl-alt-d", "Bandingkan"),
         ("ctrl-alt-b", "Bagikan lewat tautan"),
         ("ctrl-w", "Tutup tab"),
+        ("ctrl-alt-p", "Sematkan atau lepas tab"),
         ("ctrl-tab", "Tab berikutnya"),
         ("ctrl-shift-tab", "Tab sebelumnya"),
     ]),

@@ -92,7 +92,7 @@ gpui_kit::assets::icon_assets!(Icons, [
     ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, CircleCheck, CircleX, ClipboardPaste,
     Close, Columns2, Command, Copy, Delete, Ellipsis, ExternalLink, Eye, EyeOff, File, FilePlus, FileText,
     Folder, FolderOpen, FolderSearch, Funnel, Github, GripVertical, Inbox, Info, Inspector, Keyboard, ListOrdered, Loader,
-    Maximize, Mic, Minimize, Minus, Moon, Palette, PanelBottom, PanelBottomOpen, PanelLeft, PanelLeftClose,
+    Maximize, Mic, Minimize, Minus, Moon, Palette, PanelBottom, PanelBottomOpen, PanelLeft, PanelLeftClose, Pin,
     PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Pilcrow, Plus, Puzzle, Redo2, RefreshCw,
     Replace, Rows2, Save, SaveAll, Scissors, Search, Settings, SortAscending, SortDescending, Square,
     SquareTerminal, SquareX, Star, StarFill, Sun, Table2, TextWrap, TriangleAlert, Undo2, User, WholeWord, WindowClose, X,

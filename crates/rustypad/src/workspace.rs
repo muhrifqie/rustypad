@@ -246,6 +246,16 @@ impl Workspace {
             .find_map(|pane| panes.pane_items(pane).into_iter().find(|(_, i)| i.view().entity_id() == tab).map(|(item, _)| (pane, item)))
     }
 
+    /// Pins the tab at the left end of its bar, or lets it go again.
+    fn toggle_pin(&mut self, pane: PaneId, item: ItemId, cx: &mut Context<Self>) {
+        let Some(tab) = self.tab_at(pane, item, cx) else { return };
+        tab.update(cx, |t, _| t.pinned = !t.pinned);
+        self.panes.update(cx, |_, cx| {
+            cx.emit(PaneGroupEvent::LayoutChanged);
+            cx.notify();
+        });
+    }
+
     fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.panes.read(cx).active_item().map(|i| i.focus_handle(cx));
         if let Some(handle) = handle {
@@ -262,6 +272,7 @@ impl Workspace {
             PaneGroupEvent::TabContextMenu { pane, item, position } => {
                 self.open_popup(PopupKind::Tab { pane: *pane, item: *item, at: *position }, window, cx)
             }
+            PaneGroupEvent::UnpinRequested { pane, item } => self.toggle_pin(*pane, *item, cx),
             PaneGroupEvent::CloseRequested { pane, item } => {
                 if let Some(tab) = self.tab_at(*pane, *item, cx) {
                     if let Some(copy) = tab.read(cx).twin(cx) {
@@ -1186,6 +1197,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::SaveAs, window, cx| {
                 if let Some(t) = this.active_tab(cx) {
                     this.save_as(t, After::Stay, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &keys::PinTab, _, cx| {
+                if let Some((pane, item)) = this.active_tab(cx).and_then(|t| this.place_of(t.entity_id(), cx)) {
+                    this.toggle_pin(pane, item, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &keys::CloseTab, window, cx| this.panes.update(cx, |p, cx| p.close_active(window, cx))))

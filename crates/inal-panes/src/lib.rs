@@ -61,6 +61,10 @@ pub trait PaneItem: 'static {
     fn color(&self, _cx: &App) -> Option<Hsla> {
         None
     }
+    /// Kept at the left end of its bar, and spared when other tabs are closed.
+    fn pinned(&self, _cx: &App) -> bool {
+        false
+    }
 }
 
 /// Claude's own colour, for Claude Code's star.
@@ -229,6 +233,8 @@ pub enum PaneGroupEvent {
     /// An item whose `can_close` said no was asked to close. The app asks the user, then calls
     /// `close_item(pane, item, true, ..)`.
     CloseRequested { pane: PaneId, item: ItemId },
+    /// A click on a pinned tab's pin: the app unpins the item (see `PaneItem::pinned`).
+    UnpinRequested { pane: PaneId, item: ItemId },
     /// Splits, sizes or tab order changed (save the layout if you keep it).
     LayoutChanged,
     /// A double-click on a tab (it is the active one now): the app asks for a name for it.
@@ -314,6 +320,7 @@ struct Tab {
     icon: Option<SharedString>,
     badge: Option<TabBadge>,
     color: Option<Hsla>,
+    pinned: bool,
     /// Width in the bar at the last render (a closing tab folds from it).
     fit_w: f32,
     /// Offset after a reorder, springing back to 0.
@@ -332,6 +339,7 @@ impl Tab {
             icon: item.icon(cx),
             badge: None,
             color: item.color(cx),
+            pinned: item.pinned(cx),
             item: Some(item),
             fit_w: 0.0,
             slide: Motion::at(springs::SNAPPY, 0.0),
@@ -804,24 +812,24 @@ impl PaneGroup {
         self.close_pane(pane, false, window, cx);
     }
 
-    /// Closes every live tab in `pane` except `keep`.
+    /// Closes every live tab in `pane` except `keep` and the pinned ones.
     pub fn close_other_items(&mut self, pane: PaneId, keep: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         let to_close: Vec<ItemId> = self
             .pane(pane)
-            .map(|p| p.tabs.iter().filter(|t| t.live() && t.id != keep).map(|t| t.id).collect())
+            .map(|p| p.tabs.iter().filter(|t| t.live() && !t.pinned && t.id != keep).map(|t| t.id).collect())
             .unwrap_or_default();
         for item in to_close {
             self.close_item(pane, item, false, window, cx);
         }
     }
 
-    /// Closes every live tab to the right of `anchor` in `pane`.
+    /// Closes every live tab to the right of `anchor` in `pane`, but not the pinned ones.
     pub fn close_items_right_of(&mut self, pane: PaneId, anchor: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         let to_close: Vec<ItemId> = self
             .pane(pane)
             .and_then(|p| {
                 let pos = p.tabs.iter().position(|t| t.id == anchor)?;
-                Some(p.tabs[pos + 1..].iter().filter(|t| t.live()).map(|t| t.id).collect())
+                Some(p.tabs[pos + 1..].iter().filter(|t| t.live() && !t.pinned).map(|t| t.id).collect())
             })
             .unwrap_or_default();
         for item in to_close {
@@ -883,7 +891,7 @@ impl PaneGroup {
         let Some(id) = p.active else { return };
         let live: Vec<ItemId> = p.tabs.iter().filter(|t| t.live()).map(|t| t.id).collect();
         let Some(at) = live.iter().position(|i| *i == id) else { return };
-        let to = (at as isize + by).clamp(0, live.len() as isize - 1) as usize;
+        let to = within_block(p, id, (at as isize + by).clamp(0, live.len() as isize - 1) as usize);
         if to != at {
             reorder(p, id, to, now);
             cx.emit(PaneGroupEvent::LayoutChanged);
@@ -1173,7 +1181,7 @@ impl PaneGroup {
         }
         if d.group == cx.entity_id() && d.pane == pane {
             let Some(from) = ids.iter().position(|i| *i == d.item) else { return };
-            let to = insert_index(&xs, &ws, from, x);
+            let to = within_block(p, d.item, insert_index(&xs, &ws, from, x));
             if to != from {
                 reorder(p, d.item, to, now);
                 cx.emit(PaneGroupEvent::LayoutChanged);
@@ -1474,8 +1482,10 @@ impl PaneGroup {
                 t.icon = item.icon(cx);
                 t.badge = item.badge(cx);
                 t.color = item.color(cx);
+                t.pinned = item.pinned(cx);
             }
         }
+        pins_first(&mut self.panes[idx], now);
         if self.panes[idx].tabs.iter().any(|t| t.badge.is_some_and(|b| b.animating())) {
             window.request_animation_frame();
         }
@@ -1695,6 +1705,7 @@ impl PaneGroup {
                 })
                 .child(div().flex_1().min_w_0().truncate().child(t.title.clone()));
             if t.live() {
+                let pinned = t.pinned;
                 tab = tab
                     .child(
                         div()
@@ -1705,14 +1716,22 @@ impl PaneGroup {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .opacity(if selected { 0.7 } else { 0.0 })
+                            .opacity(if selected || pinned { 0.7 } else { 0.0 })
                             .group_hover("inal-tab", |s| s.opacity(1.0))
                             .hover(move |s| s.bg(p.hover))
-                            .child(icon(IconName::X, ui(12.), p.text_secondary))
+                            .child(if pinned { icon(IconName::Pin, ui(12.), p.accent) } else { icon(IconName::X, ui(12.), p.text_secondary) })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             // a click, not a mouse up: a selection or a dragged tab let go here must not close it
-                            .on_click(cx.listener(move |this, _, window, cx| this.close_item(id, item, false, window, cx)))
-                            .tooltip(|window, cx| inal_ui::widgets::tooltip("Tutup tab".into(), None, window, cx)),
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if pinned {
+                                    cx.emit(PaneGroupEvent::UnpinRequested { pane: id, item });
+                                } else {
+                                    this.close_item(id, item, false, window, cx);
+                                }
+                            }))
+                            .tooltip(move |window, cx| {
+                                inal_ui::widgets::tooltip(if pinned { "Lepas sematan" } else { "Tutup tab" }.into(), None, window, cx)
+                            }),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1725,7 +1744,11 @@ impl PaneGroup {
                     )
                     .on_mouse_down(
                         MouseButton::Middle,
-                        cx.listener(move |this, _, window, cx| this.close_item(id, item, false, window, cx)),
+                        cx.listener(move |this, _, window, cx| {
+                            if !pinned {
+                                this.close_item(id, item, false, window, cx);
+                            }
+                        }),
                     )
                     .on_mouse_down(
                         MouseButton::Right,
@@ -2027,6 +2050,23 @@ fn fold_tab(p: &mut Pane, pos: usize, now: f64, animate: bool) {
         t.grow.set_target(0.0, now, true);
     } else {
         p.tabs.remove(pos);
+    }
+}
+
+/// The live index nearest to `to` that keeps tab `id` among the pinned tabs, or among the others.
+fn within_block(p: &Pane, id: ItemId, to: usize) -> usize {
+    let pins = p.tabs.iter().filter(|t| t.live() && t.pinned).count();
+    if p.tabs.iter().any(|t| t.id == id && t.pinned) { to.min(pins.saturating_sub(1)) } else { to.max(pins) }
+}
+
+/// Puts the pinned tabs before the others, each in the order they had.
+fn pins_first(p: &mut Pane, now: f64) {
+    while let Some((id, to)) = {
+        let live: Vec<&Tab> = p.tabs.iter().filter(|t| t.live()).collect();
+        let first = live.iter().position(|t| !t.pinned);
+        first.and_then(|first| live[first..].iter().find(|t| t.pinned).map(|t| (t.id, first)))
+    } {
+        reorder(p, id, to, now);
     }
 }
 
