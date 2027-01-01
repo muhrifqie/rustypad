@@ -346,7 +346,7 @@ impl Workspace {
             let (text, selection) = (t.state.read(cx).text(), t.state.read(cx).selected_range());
             let part = !selection.is_empty();
             let range = if part { selection } else { 0..text.len() };
-            ai_popup::Goods { text: text.slice(range.clone()).to_string(), range, part, locked: t.is_locked() }
+            ai_popup::Goods { text: text.slice(range.clone()).to_string(), range, part, locked: t.is_locked(), language: t.language() }
         };
         let popup = cx.new(|cx| AiPopup::new(goods, window, cx));
         let sub = cx.subscribe_in(&popup, window, move |this, popup, e: &AiEvent, window, cx| {

@@ -51,7 +51,9 @@ Tulis `kopi 2 x 15.000` lalu tekan F9, hasilnya ditulis di belakangnya: `= 30.00
 
 ### Perintah AI
 
-Pilih teks, tekan Ctrl+I, lalu tulis maunya: "urutkan dari termurah", "rapikan", "jadikan tabel". Hasilnya tampil dulu sebelum mengganti teks. Bisa memakai GLM dengan key sendiri, atau Claude dan Codex yang sudah terpasang di PC. Password yang dikenali diganti penanda sebelum dikirim. Lihat [panduan AI](docs/ai.md).
+Pilih teks, tekan Ctrl+I, lalu tulis maunya: "urutkan dari termurah", "rapikan", "jadikan tabel". Hasilnya tampil dulu sebelum mengganti teks. Bisa memakai GLM dengan key sendiri, atau Claude dan Codex yang sudah terpasang di PC. Password yang dikenali diganti penanda sebelum dikirim.
+
+Bisa juga bertanya tentang isi teks, atau memakai **Alat lokal**: AI hanya memilih langkahnya, datanya diolah di PC dan tidak dikirim. Lihat [panduan AI](docs/ai.md).
 
 ### API lokal untuk bot dan skrip
 

@@ -94,12 +94,12 @@ pub fn rows(ops: &[DiffOp]) -> Vec<Row> {
     rows
 }
 
-fn same(row: &Row) -> bool {
+pub fn same(row: &Row) -> bool {
     matches!(row, Row::Same(..))
 }
 
 /// Without the equal lines that are far from a change.
-fn folded(rows: &[Row]) -> Vec<Row> {
+pub fn folded(rows: &[Row]) -> Vec<Row> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < rows.len() {

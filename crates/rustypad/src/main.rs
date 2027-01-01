@@ -5,6 +5,7 @@
 mod accounts;
 mod ai;
 mod ai_popup;
+mod ai_tools;
 mod api;
 mod block;
 mod calc;

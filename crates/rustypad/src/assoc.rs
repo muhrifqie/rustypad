@@ -6,6 +6,7 @@ use std::path::Path;
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_PROGID, AssocQueryStringW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use windows::core::{HSTRING, PWSTR, w};
 
@@ -28,8 +29,13 @@ const TYPES: [&str; 17] = [
 pub fn is_default() -> bool {
     let mut buf = [0u16; 128];
     let mut len = buf.len() as u32;
-    // SAFETY: `len` is the buffer's length in characters
+    // The shell asks COM, which crashes now and then on a thread that has not started it.
+    // SAFETY: `len` is the buffer's length in characters; what was started is ended on the same thread.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let found = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, w!(".txt"), None, Some(PWSTR(buf.as_mut_ptr())), &mut len) };
+    if com.is_ok() {
+        unsafe { CoUninitialize() };
+    }
     found.is_ok() && String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1)]) == KIND
 }
 
