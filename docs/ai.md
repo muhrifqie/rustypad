@@ -23,6 +23,7 @@ Dengan **Sembunyikan password** menyala (bawaan), bagian ini diganti penanda sep
 - semua kolom setelah email atau nama akun, misalnya `email|password|paket`
 - nilai setelah kata seperti `password:`, `pin:`, `token:`, `api key:`
 - isi kolom yang mencampur huruf dan angka
+- kode atau key yang berdiri sendiri di satu baris (10 karakter ke atas, huruf dan angka)
 
 Email, nama akun, dan catatan status tetap terkirim. Pengenalannya tidak sempurna, jadi jangan mengandalkannya untuk data yang sangat rahasia. Karena kolom paket ikut tersembunyi, perintah seperti "kelompokkan menurut paket" butuh pilihan ini dimatikan.
 

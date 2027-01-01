@@ -959,10 +959,14 @@ impl Render for AccountPopup {
                 this.close(cx);
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                cx.stop_propagation();
+                // (only these keys: on Windows a key that was stopped types nothing)
                 match e.keystroke.key.as_str() {
-                    "escape" => this.close(cx),
+                    "escape" => {
+                        cx.stop_propagation();
+                        this.close(cx);
+                    }
                     "tab" => {
+                        cx.stop_propagation();
                         window.prevent_default();
                         this.next_field(e.keystroke.modifiers.shift, window, cx);
                     }

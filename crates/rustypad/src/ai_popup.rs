@@ -326,8 +326,9 @@ impl Render for AiPopup {
                 this.close(cx);
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                cx.stop_propagation();
+                // (only this key: on Windows a key that was stopped types nothing)
                 if e.keystroke.key == "escape" {
+                    cx.stop_propagation();
                     this.close(cx);
                 }
             }))

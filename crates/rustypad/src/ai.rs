@@ -91,7 +91,8 @@ fn secrets(text: &str) -> Vec<Range<usize>> {
             Some(name) if line[name.end..].starts_with(':') => cells(name.end + 1, &[':', '|', ';', '\t'], &|_| false),
             Some(name) => cells(name.end, &[' ', '\t', ',', '|'], &|w| !odd(w)),
             None if line.contains(['|', '\t']) => cells(0, &['|', '\t'], &|w| w.contains(' ') || !odd(w)),
-            None => {}
+            // a list of codes, one on each line
+            None => cells(0, &[], &|w| w.len() < 10 || !odd(w) || !w.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_+=".contains(&b))),
         }
         start += line.len() + 1;
     }
@@ -423,6 +424,12 @@ mod tests {
         assert_eq!(hidden.restore(&hidden.text), (text.to_string(), 0));
         assert_eq!(hidden.restore("[[R1]] [[R9]] [[R0]]"), ("rahasia [[R9]] [[R0]]".into(), 4));
         assert_eq!(Hidden::new(text, false).text, text);
+    }
+
+    #[test]
+    fn a_list_of_codes_is_hidden() {
+        let text = "95iXk2LmPq\nAKEY-77ab-91\nhalo dunia\nbab12\nhttps://contoh.com/a1b2c3d4";
+        assert_eq!(Hidden::new(text, true).text, "[[R1]]\n[[R2]]\nhalo dunia\nbab12\nhttps://contoh.com/a1b2c3d4");
     }
 
     #[test]
