@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="crates/rustypad/assets/icon.svg" width="88" alt="">
+<img src="docs/gambar/logo.svg" width="88" alt="">
 
 # RustyPad
 
