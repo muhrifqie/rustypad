@@ -14,6 +14,8 @@ use inal_ui::{Settings, TEXT, Theme, size::{FOLLOW, scale}, ui};
 
 use super::{DEFAULT_FONT_SIZE, LOGO, STATUS_HEIGHT, Workspace};
 use crate::document::{Encoding, Eol, Format};
+use crate::account::Status as SyncStatus;
+use crate::account_popup::avatar;
 use crate::keys;
 use crate::language;
 use crate::menu::{Entries as _, menu_entry};
@@ -152,6 +154,7 @@ impl Workspace {
                     .entry("Riwayat versi…", Box::new(keys::ShowHistory), &editor)
                     .entry("Bandingkan dengan…", Box::new(keys::CompareWith), &editor)
                     .separator()
+                    .entry("Akun dan sinkron…", Box::new(keys::ShowAccount), &editor)
                     .entry("Pengaturan", Box::new(keys::ShowPrefs), &editor)
                     .separator()
                     .entry("Tutup tab", Box::new(keys::CloseTab), &editor)
@@ -524,9 +527,54 @@ impl Workspace {
                                     .child(div().min_w_0().truncate().child(title)),
                             )
                             .child(side(TITLE_LEFT_PAD, 12.)),
-                    ),
+                    )
+                    .child(div().flex_1())
+                    .child(self.render_account_button(cx)),
             )
             .into_any_element()
+    }
+
+    /// Who is signed in, and a dot for how the notes are doing.
+    fn render_account_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = *Theme::get(cx).palette();
+        let hub = self.hub.read(cx);
+        let dot = match hub.status {
+            SyncStatus::Trouble(_) => p.danger,
+            SyncStatus::Offline => p.text_tertiary,
+            _ => hsla(0.39, 0.6, 0.45, 1.),
+        };
+        let button = div()
+            .id("account-button")
+            .relative()
+            .occlude()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(ui(6.))
+            .h(ui(24.))
+            .px(ui(7.))
+            .mr(ui(6.))
+            .rounded(ui(6.))
+            .cursor_pointer()
+            .text_size(ui(TEXT))
+            .text_color(p.text_secondary)
+            .hover(move |s| s.bg(p.hover).text_color(p.text))
+            .tooltip(|window, cx| inal_ui::widgets::tooltip("Akun dan sinkron".into(), Some("ctrl-alt-u".into()), window, cx))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.open_account(window, cx);
+                }),
+            );
+        match hub.signed_in() {
+            Some(account) => button
+                .child(avatar(&account.email, 18., &p))
+                .child(div().absolute().right(ui(4.)).bottom(ui(2.)).size(ui(8.)).rounded_full().border_2().border_color(Hsla { a: 1., ..p.card_bg }).bg(dot)),
+            None => button.child(icon(IconName::User, ui(14.), p.text_secondary)).child("Masuk"),
+        }
+        .into_any_element()
     }
 
     /// The active file's name alone: its tab and the taskbar tell the rest.
@@ -709,6 +757,16 @@ impl Workspace {
             let words = div().flex().items_center().gap(ui(6.)).text_color(p.text).child(icon(IconName::Check, ui(12.), p.accent)).child(div().truncate().child(text));
             crate::motion::fade(("notice", turn), words, cx)
         });
+        let hub = self.hub.read(cx);
+        let cloud = (hub.signed_in().is_some() || hub.status != SyncStatus::Resting).then(|| {
+            let (glyph, color) = match hub.status {
+                SyncStatus::Resting => (IconName::CloudCheck, p.accent),
+                SyncStatus::Working => (IconName::CloudUpload, p.accent),
+                SyncStatus::Offline => (IconName::CloudOff, p.text_tertiary),
+                SyncStatus::Trouble(_) => (IconName::CloudAlert, p.danger),
+            };
+            button("status-sync").gap(ui(6.)).child(icon(glyph, ui(14.), color)).child(hub.says()).on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ShowAccount), cx))
+        });
         bar.child(dropping("status-language", PopupKind::StatusLanguage, kind, cx))
             .when(veiled(cx), |d| {
                 d.child(line()).child(button("status-veil").text_color(p.accent).child("Sensor aktif").on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ToggleVeil), cx)))
@@ -726,6 +784,7 @@ impl Workspace {
             .when_some(selected, |d, s| d.child(cell().text_color(p.accent).child(s)).child(line()))
             .child(cell().child(place))
             .child(line())
+            .when_some(cloud, |d, c| d.child(c).child(line()))
             .child(dropping("status-eol", PopupKind::StatusEol, eol.into(), cx))
             .child(line())
             .child(dropping("status-encoding", PopupKind::StatusEncoding, format.encoding.label().into(), cx))

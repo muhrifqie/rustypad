@@ -1095,3 +1095,95 @@ fn focus_mode_ends_with_escape(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!ws.read_with(cx, |ws, _| ws.focus_mode));
 }
+
+/// Two computers and the real service: `npx wrangler dev` in `share/`, then RUSTYPAD_SYNC_TEST=http://localhost:8787/t
+/// and `cargo test -- --ignored`.
+#[gpui::test]
+#[ignore = "needs the sync service"]
+fn two_computers_keep_their_notes_in_step(cx: &mut TestAppContext) {
+    use crate::sync::{self, Account, Fault};
+    let address = std::env::var("RUSTYPAD_SYNC_TEST").expect("the service's address");
+    let email = format!("{}@contoh.id", sync::random_hex());
+    let (one, code) = sync::sign_up(&address, &email, "password pertama").unwrap();
+    assert_eq!(sync::sign_up(&address, &email, "password pertama").unwrap_err(), Fault::Taken);
+    assert_eq!(sync::sign_in(&address, &email, "password lain").unwrap_err(), Fault::Denied);
+    let two = sync::sign_in(&address, &email, "password pertama").unwrap();
+    assert_eq!(one.key, two.key);
+
+    let only_notes = |a: Account| Account { quick: false, settings: false, ..a };
+    let (a, cx) = start(vec![], cx);
+    let b = {
+        let data = temp_dir("sync-b");
+        let (b, _) = cx.add_window_view(|window, cx| Workspace::new(vec![], Session::load(data), window, cx));
+        b
+    };
+    // one round, the network included
+    let settle = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |ws, cx| ws.hub.update(cx, |_, cx| cx.emit(crate::account::HubEvent::Sync)));
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if !ws.read_with(cx, |ws, _| ws.is_syncing()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the round does not end");
+    };
+    let texts = |ws: &Entity<Workspace>, cx: &VisualTestContext| {
+        let mut all: Vec<String> = ws.read_with(cx, |ws, cx| ws.tabs.iter().map(|t| t.read(cx).state.read(cx).value().to_string()).filter(|t| !t.is_empty()).collect());
+        all.sort();
+        all
+    };
+    let set = |ws: &Entity<Workspace>, at: usize, text: &str, cx: &mut VisualTestContext| {
+        let tab = ws.read_with(cx, |ws, _| ws.tabs[at].clone());
+        cx.update(|window, cx| tab.update(cx, |t, cx| t.replace_text(text.into(), window, cx)));
+        cx.run_until_parked();
+    };
+    set(&a, 0, "email|password contoh", cx);
+    a.update(cx, |ws, cx| ws.hub.update(cx, |h, cx| h.enter(only_notes(one), cx)));
+    settle(&a, cx);
+    settle(&a, cx);
+    b.update(cx, |ws, cx| ws.hub.update(cx, |h, cx| h.enter(only_notes(two.clone()), cx)));
+    settle(&b, cx);
+    settle(&b, cx);
+    assert_eq!(texts(&b, cx), ["email|password contoh"]);
+
+    // a change goes the other way
+    set(&b, 0, "diubah di b", cx);
+    settle(&b, cx);
+    settle(&a, cx);
+    assert_eq!(texts(&a, cx), ["diubah di b"]);
+
+    // both at once: nothing is lost
+    set(&a, 0, "versi a", cx);
+    set(&b, 0, "versi b", cx);
+    settle(&a, cx);
+    settle(&b, cx);
+    settle(&a, cx);
+    assert_eq!(texts(&a, cx), ["versi a", "versi b"]);
+    assert_eq!(texts(&b, cx), texts(&a, cx));
+
+    // closed here, gone there, and in the trash
+    let (pane, item) = a.read_with(cx, |ws, cx| {
+        let tab = ws.tabs.iter().find(|t| t.read(cx).state.read(cx).value() == "versi b").unwrap().entity_id();
+        ws.panes.read(cx).panes().into_iter().find_map(|p| ws.panes.read(cx).pane_items(p).into_iter().find(|(_, i)| i.view().entity_id() == tab).map(|(i, _)| (p, i))).unwrap()
+    });
+    cx.update(|window, cx| a.update(cx, |ws, cx| ws.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx))));
+    cx.run_until_parked();
+    settle(&a, cx);
+    settle(&b, cx);
+    assert_eq!(texts(&b, cx), ["versi a"]);
+    assert_eq!(sync::trash(&two).unwrap().into_iter().map(|t| t.note.text).collect::<Vec<_>>(), ["versi b"]);
+
+    // the recovery code opens the same notes, and ends the other sessions
+    assert_eq!(sync::recover(&address, &email, "AAAAAA", "password kedua").unwrap_err(), Fault::Denied);
+    let three = sync::recover(&address, &email, &code, "password kedua").unwrap();
+    assert_eq!(three.key, two.key);
+    assert_eq!(sync::overview(&two).unwrap_err(), Fault::SignedOut);
+    let seen = sync::overview(&three).unwrap();
+    assert!(seen.items == 1 && seen.devices.len() == 1 && seen.devices[0].here);
+    sync::change_password(&three, "password kedua", "password ketiga").unwrap();
+    assert_eq!(sync::delete_account(&three, "password kedua").unwrap_err(), Fault::Denied);
+    sync::delete_account(&three, "password ketiga").unwrap();
+    assert!(sync::sign_in(&address, &email, "password ketiga").is_err());
+}

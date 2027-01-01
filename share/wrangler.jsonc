@@ -10,6 +10,8 @@
     "directory": "./public",
     "binding": "ASSETS"
   },
+  "d1_databases": [{ "binding": "DB", "database_name": "rustypad", "database_id": "907e082e-aed2-466e-9711-fba7ee246b00", "migrations_dir": "migrations" }],
+  "triggers": { "crons": ["17 19 * * *"] },
   "durable_objects": { "bindings": [{ "name": "NOTES", "class_name": "Note" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Note"] }]
 }

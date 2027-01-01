@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { account, tidy } from "./account.js";
 
 // The text arrives encrypted; its key stays in the link's fragment, which browsers never send.
 const MAX_BYTES = 1_500_000;
@@ -77,6 +78,7 @@ export default {
     const path = url.pathname.replace(/^\/t(?=\/|$)/, "");
     if (!path.startsWith("/api/")) return page(request, env, url, path);
     const [, , kind, id, act, more] = path.split("/");
+    if (kind === "akun" && more === undefined) return account(request, env, url, id, act);
     if (kind !== "notes" || more !== undefined) return json({ error: "not_found" }, 404);
     if (!id) {
       if (request.method !== "POST") return json({ error: "method" }, 405);
@@ -102,6 +104,10 @@ export default {
       });
     }
     return json({ error: "method" }, 405);
+  },
+
+  async scheduled(_, env) {
+    await tidy(env);
   },
 };
 

@@ -30,6 +30,7 @@ pub const GROUPS: [Group; 9] = [
         ("ctrl-alt-h", "Riwayat versi"),
         ("ctrl-alt-d", "Bandingkan"),
         ("ctrl-alt-b", "Bagikan lewat tautan"),
+        ("ctrl-alt-u", "Akun dan sinkron"),
         ("ctrl-w", "Tutup tab"),
         ("ctrl-shift-w", "Buka lagi tab yang ditutup"),
         ("ctrl-alt-p", "Sematkan atau lepas tab"),

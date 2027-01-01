@@ -54,6 +54,8 @@ pub struct SavedTab {
     /// Its colour, as a place in `tab::COLORS`.
     pub color: Option<usize>,
     pub locked: bool,
+    /// Its name at the sync service.
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -94,7 +94,7 @@ fn handed_over() -> PathBuf {
 }
 
 #[cfg(windows)]
-pub use real::{load, make, refresh, revoke, save};
+pub use real::{Way, guard, load, make, refresh, revoke, save};
 
 #[cfg(windows)]
 mod real {
@@ -143,13 +143,13 @@ mod real {
     }
 
     #[derive(Clone, Copy)]
-    enum Way {
+    pub enum Way {
         Lock,
         Unlock,
     }
 
     /// Windows' own encryption for the signed-in user.
-    fn guard(data: &[u8], way: Way) -> io::Result<Vec<u8>> {
+    pub fn guard(data: &[u8], way: Way) -> io::Result<Vec<u8>> {
         let given = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr().cast_mut() };
         let mut out = CRYPT_INTEGER_BLOB::default();
         // SAFETY: `given` points at `data` for the call and is only read; `out` is allocated by Windows and freed once.

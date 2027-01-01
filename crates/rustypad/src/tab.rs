@@ -113,6 +113,8 @@ pub struct EditorTab {
     pub color: Option<usize>,
     /// Nothing may change the text.
     locked: bool,
+    /// Its name at the sync service, once it was there.
+    pub note_id: Option<String>,
     /// The button is down on the small picture of the text.
     map_held: Rc<std::cell::Cell<bool>>,
     /// Shown in place of the file's name.
@@ -184,7 +186,8 @@ impl EditorTab {
     pub fn keepsake(&mut self, cx: &App) -> (SavedTab, Option<String>) {
         let text = self.dirty.then(|| self.state.read(cx).text().to_string());
         // (the written copy of the text goes with the tab)
-        (SavedTab { unsaved: None, ..self.remember(&mut Vec::new(), cx) }, text)
+        // (opened again it is a new note: the closed one is deleted on the other computers)
+        (SavedTab { unsaved: None, note: None, ..self.remember(&mut Vec::new(), cx) }, text)
     }
 
     /// What the last run left of the tab, apart from its text.
@@ -193,6 +196,7 @@ impl EditorTab {
         self.pinned = saved.pinned;
         self.name = saved.name.clone().map(Into::into);
         self.color = saved.color;
+        self.note_id = saved.note.clone();
         self.set_locked(saved.locked, cx);
         if let Some((language, _)) = language::ALL.iter().find(|(l, _)| saved.language.as_deref() == Some(*l)) {
             self.set_language(language, cx);
@@ -320,6 +324,7 @@ impl EditorTab {
             pinned: false,
             color: None,
             locked: false,
+            note_id: None,
             map_held: Rc::default(),
             name: None,
             table: None,
@@ -715,7 +720,46 @@ impl EditorTab {
             name: self.name.as_ref().map(ToString::to_string),
             color: self.color,
             locked: self.locked,
+            note: self.note_id.clone(),
         }
+    }
+
+    // ---- the same note on other computers --------------------------------------------------------------------------
+
+    /// All of it but the text, which the caller turns into letters away from the window.
+    pub fn note(&self, cx: &App) -> (crate::sync::Note, Rope) {
+        let note = crate::sync::Note {
+            text: String::new(),
+            number: self.number,
+            name: self.name.as_ref().map(ToString::to_string),
+            language: self.picked.map(Into::into),
+            format: Some(self.format),
+            pinned: self.pinned,
+            color: self.color,
+            locked: self.locked,
+        };
+        (note, self.state.read(cx).text().clone())
+    }
+
+    /// The note as another computer left it. An undo brings the old text back.
+    pub fn adopt(&mut self, note: crate::sync::Note, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_locked(false, cx);
+        let new = Rope::from(note.text.as_str());
+        self.take_text(&new, window, cx);
+        if let Some(twin) = self.twin(cx) {
+            twin.update(cx, |t, cx| t.take_text(&new, window, cx));
+        }
+        (self.number, self.pinned, self.color) = (note.number, note.pinned, note.color);
+        self.name = note.name.map(Into::into);
+        self.format = note.format.unwrap_or(self.format);
+        let language = language::ALL.iter().find(|(l, _)| note.language.as_deref() == Some(*l)).map_or("text", |(l, _)| *l);
+        if language != self.language() {
+            self.set_language(language, cx);
+        }
+        self.set_locked(note.locked, cx);
+        self.refresh_dirty(cx);
+        self.share(cx);
+        cx.notify();
     }
 
     pub fn needs_backup(&self) -> bool {

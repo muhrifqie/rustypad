@@ -16,7 +16,7 @@ actions!(
         ToggleBookmark, NextBookmark, PrevBookmark, FilterLines, ToggleTable, SplitRight, SplitDown, ToggleSplit, JoinPanes, NextPane, ShowGuide, ShowPrefs,
         ShowHistory, CompareWith, FindDoubles, Share, TakeAccount,
         QuickJump, ClipHistory, QuickTexts, KeepQuick, ToggleSidebar, ToggleFocus, ToggleOnTop, TogglePreview, ToggleVeil, ToggleLock,
-        ToggleMinimap, InsertDate, TextStats, DuplicateTab
+        ToggleMinimap, InsertDate, TextStats, DuplicateTab, ShowAccount
     ]
 );
 
@@ -63,6 +63,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-alt-d", CompareWith, ctx),
         KeyBinding::new("ctrl-alt-e", FindDoubles, ctx),
         KeyBinding::new("ctrl-alt-b", Share, ctx),
+        KeyBinding::new("ctrl-alt-u", ShowAccount, ctx),
         KeyBinding::new("ctrl-alt-a", TakeAccount, ctx),
         KeyBinding::new("ctrl-p", QuickJump, ctx),
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),

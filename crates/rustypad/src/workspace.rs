@@ -5,6 +5,7 @@ mod chrome;
 mod extras;
 mod hints;
 mod search;
+mod sync;
 mod tools;
 mod versions;
 
@@ -118,6 +119,9 @@ pub struct Workspace {
     pub(crate) prefs: Option<(Entity<Prefs>, Subscription)>,
     share: Option<(Entity<crate::share_popup::SharePopup>, Subscription)>,
     rename: Option<(Entity<crate::rename::Rename>, Subscription)>,
+    pub(crate) hub: Entity<crate::account::Hub>,
+    account: Option<(Entity<crate::account_popup::AccountPopup>, Subscription)>,
+    sync: sync::Sync,
     hints: hints::Hints,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
     sidebar: Option<Entity<crate::sidebar::Sidebar>>,
@@ -139,6 +143,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(files: Vec<PathBuf>, session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hub = cx.new(|_| crate::account::Hub::new(session.dir()));
         let first = cx.new(|cx| EditorTab::untitled(1, window, cx));
         let panes = cx.new(|cx| PaneGroup::new(Box::new(TabItem(first.clone())), window, cx));
         let find = cx.new(|cx| FindPanel::new(session.state.find.clone(), window, cx));
@@ -200,6 +205,9 @@ impl Workspace {
             prefs: None,
             share: None,
             rename: None,
+            hub,
+            account: None,
+            sync: Default::default(),
             hints: Default::default(),
             compares: Vec::new(),
             sidebar: None,
@@ -222,6 +230,7 @@ impl Workspace {
             this.open_sidebar(window, cx);
         }
         this.watch_files(window, cx);
+        this.start_sync(window, cx);
         this
     }
 
@@ -252,6 +261,7 @@ impl Workspace {
             // the tab bar shows the name and the unsaved dot
             this.panes.update(cx, |_, cx| cx.notify());
             this.remember_soon(cx);
+            this.sync_soon();
             cx.notify();
         });
         self.tab_subs.push((tab.entity_id(), sub));
@@ -322,6 +332,9 @@ impl Workspace {
                 self.previews.retain(|p| open.contains(&p.entity_id()));
                 self.resting.retain(|id, _| open.contains(id));
                 self.prefs.take_if(|(p, _)| !open.contains(&p.entity_id()));
+                let gone = self.tabs.iter().filter(|t| !open.contains(&t.entity_id()) && t.read(cx).path().is_none()).filter_map(|t| t.read(cx).note_id.clone());
+                self.sync.closed.extend(gone.collect::<Vec<_>>());
+                self.sync_soon();
                 for closed in self.tabs.iter().filter(|t| !open.contains(&t.entity_id())) {
                     if !closed.read(cx).is_copy() && !closed.read(cx).is_untouched(cx) {
                         self.closed.push(closed.update(cx, |t, cx| t.keepsake(cx)));
@@ -1242,7 +1255,7 @@ impl Render for Workspace {
         let question = self.render_question(cx);
         let accent = p.accent;
         let root = div().id("workspace");
-        let root = self.extra_actions(root, cx);
+        let root = self.extra_actions(root, cx).on_action(cx.listener(|this, _: &keys::ShowAccount, window, cx| this.open_account(window, cx)));
         let calm = self.focus_mode;
         if let Some(side) = self.sidebar.clone() {
             let front = self.active_tab(cx).and_then(|t| t.read(cx).path().map(Path::to_path_buf));
@@ -1349,6 +1362,7 @@ impl Render for Workspace {
             .children(self.palette.as_ref().map(|(p, _)| p.clone()))
             .children(self.guide.as_ref().map(|(g, _)| g.clone()))
             .children(self.share.as_ref().map(|(s, _)| s.clone()))
+            .children(self.account.as_ref().map(|(a, _)| a.clone()))
             .children(popup)
             .when_some(toasts, |d, t| d.child(t))
             .when_some(question, |d, q| d.child(q))

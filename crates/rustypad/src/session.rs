@@ -68,6 +68,10 @@ impl Session {
         Self { dir, state: State { tabs: tabs.collect(), ..Default::default() }, written: Arc::default(), next: 1 }
     }
 
+    pub fn dir(&self) -> PathBuf {
+        self.dir.clone()
+    }
+
     /// Everything to write, for `Snapshot::write` on any thread.
     pub fn snapshot(&mut self, texts: Vec<(String, Rope)>, gone: Vec<String>) -> Snapshot {
         let number = self.next;

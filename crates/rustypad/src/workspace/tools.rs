@@ -117,6 +117,7 @@ impl Workspace {
             action("Riwayat versi…", "Berkas", "ctrl-alt-h", Box::new(keys::ShowHistory)),
             action("Bandingkan dengan…", "Berkas", "ctrl-alt-d", Box::new(keys::CompareWith)),
             action("Bagikan lewat tautan", "Berkas", "ctrl-alt-b", Box::new(keys::Share)),
+            action("Akun dan sinkron", "Berkas", "ctrl-alt-u", Box::new(keys::ShowAccount)),
             action("Ambil akun berikutnya", "Alat teks", "ctrl-alt-a", Box::new(keys::TakeAccount)),
             action("Cari akun dobel", "Alat teks", "ctrl-alt-e", Box::new(keys::FindDoubles)),
             action("Tutup tab", "Berkas", "ctrl-w", Box::new(keys::CloseTab)),

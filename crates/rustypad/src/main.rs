@@ -42,6 +42,9 @@ mod session;
 mod setup;
 mod share;
 mod share_popup;
+mod sync;
+mod account;
+mod account_popup;
 mod sidebar;
 mod smart;
 mod sound;
@@ -99,6 +102,7 @@ use gpui_kit::assets::AllAssets as Icons;
 #[cfg(target_family = "wasm")]
 gpui_kit::assets::icon_assets!(Icons, [
     ALargeSmall, ArrowDown, ArrowUp, ArrowUpDown, Asterisk, Ban, BookOpen, Calendar, CaseSensitive, Check,
+    Cloud, CloudAlert, CloudCheck, CloudOff, CloudUpload, KeyRound, Laptop, LogOut, Mail, ShieldCheck, Trash, RotateCcw, MonitorSmartphone,
     ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, CircleCheck, CircleX, ClipboardPaste,
     Close, Columns2, Command, Copy, Delete, Ellipsis, ExternalLink, Eye, EyeOff, File, FilePlus, FileText,
     Folder, FolderOpen, FolderSearch, Lock, Map, Expand, ClipboardList, Funnel, Github, GripVertical, Inbox, Info, Inspector, Keyboard, ListOrdered, Loader,

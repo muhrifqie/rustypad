@@ -18,7 +18,21 @@ Editor teks ringan untuk Windows, dengan tampilan keluarga [RustyFiles](https://
 - Mode sensor: password di layar ditutup, isinya tetap bisa disalin
 - Riwayat salin (hanya di memori) dan teks cepat dengan `{tanggal}`, `{jam}`, `{hari}`, `{salinan}`
 - Simpan otomatis, dan muat ulang saat berkas diubah program lain
+- Akun dan sinkron: catatan, teks cepat, dan pengaturan sama di semua PC
 - Ambil semua email, tautan, nomor HP, atau baris dobel ke tab baru
+
+## Akun dan sinkron
+
+Klik **Masuk** di kanan atas atau tekan Ctrl+Alt+U, lalu daftar dengan email dan password. Di PC lain cukup masuk dengan akun yang sama.
+
+- Yang ikut: tab yang belum jadi berkas, teks cepat, dan pengaturan. Berkas dari disk tidak ikut
+- Isi dikunci (AES-256-GCM) di PC sebelum dikirim. Server hanya menyimpan teks terkunci, jadi tidak bisa membaca atau mereset password
+- Kode pemulihan muncul sekali saat daftar. Password dan kode hilang dua-duanya = catatan di server tidak bisa dibuka lagi
+- Diubah di dua PC bersamaan: dua-duanya disimpan
+- Menutup catatan menghapusnya di semua PC, bisa diambil lagi dari Sampah selama 30 hari
+- Batas: 1 MB per catatan, 500 isi dan 30 MB per akun
+
+Server ada di `share/` (Cloudflare Workers + D1). Tes dua PC: `npx wrangler dev` di `share/`, lalu `cargo test -p rustypad two_computers -- --ignored`.
 
 ## Pintasan
 
@@ -27,6 +41,7 @@ Editor teks ringan untuk Windows, dengan tampilan keluarga [RustyFiles](https://
 | Ctrl+N / Ctrl+T | Tab baru |
 | Ctrl+O | Buka (atau seret berkas ke jendela) |
 | Ctrl+S / Ctrl+Shift+S | Simpan / Simpan sebagai |
+| Ctrl+Alt+U | Akun dan sinkron |
 | Ctrl+P | Lompat ke tab atau berkas |
 | Ctrl+B | Panel folder |
 | Ctrl+W | Tutup tab |
