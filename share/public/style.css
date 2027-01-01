@@ -34,6 +34,7 @@
 
 * { box-sizing: border-box; }
 .icons { position: absolute; width: 0; height: 0; }
+.offstage { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; padding: 28px; background: var(--desk); color: var(--text); }
 h1, h2, p { margin: 0; font-size: inherit; font-weight: 400; }
@@ -129,7 +130,8 @@ tr.is-used button { text-decoration: line-through; }
   body { padding: 0; }
   .window { border: 0; border-radius: 0; }
   .title { grid-template-columns: 1fr auto; }
-  .name, .safe { display: none; }
+  .name, .safe, #wrap { display: none; }
+  .said.on ~ #until { display: none; }
   .tool { min-width: 40px; height: 40px; }
   .tools .tool { font-size: 0; gap: 0; }
   #views .tool { font-size: 14px; gap: 7px; }

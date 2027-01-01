@@ -287,11 +287,27 @@ function toast(text) {
   hiding = setTimeout(() => $("toast").classList.remove("on"), 2200);
 }
 
+/** For browsers, and in-app browsers of chat apps, that refuse the clipboard API. */
+function copyOldWay(text) {
+  const area = make("textarea", undefined, "offstage");
+  const before = document.activeElement;
+  area.value = text;
+  area.readOnly = true;
+  document.body.append(area);
+  area.select();
+  area.setSelectionRange(0, text.length);
+  const done = document.execCommand("copy");
+  area.remove();
+  before?.focus();
+  return done;
+}
+
 async function copy(text, said = "Semua teks disalin") {
   try {
     await navigator.clipboard.writeText(text);
     toast(said);
   } catch {
+    if (copyOldWay(text)) return toast(said);
     toast("Gagal menyalin, pilih teksnya lalu Ctrl+C");
   }
 }
