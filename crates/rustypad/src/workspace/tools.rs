@@ -10,6 +10,7 @@ use crate::keys;
 use crate::prefs::{EditFile, Prefs, PrefsItem};
 use crate::notes::Status;
 use crate::palette::{Entry, Palette, PaletteEvent};
+use crate::share_page::{Goods, ShareItem, SharePage};
 use crate::text_tools::Tool;
 
 pub(crate) const TOOL_KEYS: [(Tool, &str); 8] = [
@@ -92,6 +93,7 @@ impl Workspace {
         .on_action(cx.listener(|this, _: &keys::ShowHistory, window, cx| this.show_history(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CompareWith, window, cx| this.compare_with(window, cx)))
         .on_action(cx.listener(|this, _: &keys::FindDoubles, window, cx| this.find_doubles(window, cx)))
+        .on_action(cx.listener(|this, _: &keys::Share, window, cx| this.open_share(window, cx)))
         .on_action(cx.listener(|this, _: &keys::ShowPrefs, window, cx| this.open_prefs(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CommandPalette, window, cx| this.open_palette("", window, cx)))
         .on_action(cx.listener(|this, _: &keys::GoToLine, window, cx| this.open_palette(":", window, cx)))
@@ -113,6 +115,7 @@ impl Workspace {
             action("Simpan semua", "Berkas", "ctrl-alt-s", Box::new(keys::SaveAll)),
             action("Riwayat versi…", "Berkas", "ctrl-alt-h", Box::new(keys::ShowHistory)),
             action("Bandingkan dengan…", "Berkas", "ctrl-alt-d", Box::new(keys::CompareWith)),
+            action("Bagikan lewat tautan", "Berkas", "ctrl-alt-b", Box::new(keys::Share)),
             action("Cari akun dobel", "Alat teks", "ctrl-alt-e", Box::new(keys::FindDoubles)),
             action("Tutup tab", "Berkas", "ctrl-w", Box::new(keys::CloseTab)),
             action("Urungkan", "Edit", "ctrl-z", Box::new(Undo)),
@@ -219,6 +222,46 @@ impl Workspace {
             });
             self.guide = Some((guide, sub));
         }
+        cx.notify();
+    }
+
+    /// The page that shares the text in front, in a tab of its own; there is one.
+    fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        let goods = self.active_tab(cx).map(|tab| {
+            let tab = tab.read(cx);
+            let state = tab.state.read(cx);
+            let whole = state.text().to_string();
+            let mut rows: Vec<_> = state
+                .selections()
+                .into_iter()
+                .filter(|(r, _)| !r.is_empty())
+                .map(|(r, _)| {
+                    let start = whole[..r.start].rfind('\n').map_or(0, |i| i + 1);
+                    // a selection that ends at a line's start leaves that line out
+                    let end = if whole[..r.end].ends_with('\n') { r.end } else { whole[r.end..].find('\n').map_or(whole.len(), |i| r.end + i + 1) };
+                    start..end
+                })
+                .collect();
+            rows.sort_by_key(|r| r.start);
+            rows.dedup_by(|next, last| {
+                let joins = next.start < last.end;
+                last.end = if joins { last.end.max(next.end) } else { last.end };
+                joins
+            });
+            let part: String = rows.into_iter().map(|r| &whole[r]).collect();
+            Goods { name: tab.title().to_string(), part: (!part.is_empty()).then(|| part.trim_end_matches(['\r', '\n']).to_string()), whole }
+        });
+        if let Some((page, (pane, item))) = self.share.clone().and_then(|p| self.place_of(p.entity_id(), cx).map(|at| (p, at))) {
+            if let Some(goods) = goods {
+                page.update(cx, |page, cx| page.offer(goods, cx));
+            }
+            return self.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx));
+        }
+        let goods = goods.unwrap_or_else(|| Goods { name: "Tanpa judul".into(), whole: String::new(), part: None });
+        let page = cx.new(|cx| SharePage::new(goods, window, cx));
+        self.share = Some(page.clone());
+        self.panes.update(cx, |p, cx| p.add_tab(Box::new(ShareItem(page)), window, cx));
         cx.notify();
     }
 

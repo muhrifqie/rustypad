@@ -140,7 +140,7 @@ pub fn field(focused: bool, wrong: bool, cx: &App) -> Div {
         .bg(p.tile_bg)
 }
 
-pub fn button(id: &'static str, label: impl Into<SharedString>, main: bool, enabled: bool, cx: &App) -> Stateful<Div> {
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, main: bool, enabled: bool, cx: &App) -> Stateful<Div> {
     let p = *Theme::get(cx).palette();
     div()
         .id(id)

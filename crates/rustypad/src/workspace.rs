@@ -109,6 +109,7 @@ pub struct Workspace {
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
     pub(crate) guide: Option<(Entity<Guide>, Subscription)>,
     pub(crate) prefs: Option<(Entity<Prefs>, Subscription)>,
+    share: Option<Entity<crate::share_page::SharePage>>,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
     stop_scan: Arc<AtomicBool>,
     save_task: Option<Task<()>>,
@@ -179,6 +180,7 @@ impl Workspace {
             palette: None,
             guide: None,
             prefs: None,
+            share: None,
             compares: Vec::new(),
             stop_scan: Arc::default(),
             save_task: None,
@@ -273,6 +275,7 @@ impl Workspace {
                 }
                 self.compares.retain(|(c, _)| open.contains(&c.entity_id()));
                 self.prefs.take_if(|(p, _)| !open.contains(&p.entity_id()));
+                self.share.take_if(|p| !open.contains(&p.entity_id()));
                 self.tabs.retain(|t| open.contains(&t.entity_id()));
                 self.tab_subs.retain(|(id, _)| open.contains(id));
                 self.sync_sides(cx);

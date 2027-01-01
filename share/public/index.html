@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="color-scheme" content="light dark">
+<title>Teks terkunci - RustyPad</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <span class="brand"><img src="/icon.svg" alt="" width="22" height="22">RustyPad</span>
+  <span id="until" class="quiet"></span>
+</header>
+<main>
+  <section id="gate" class="gate" aria-live="polite">
+    <h1 id="gate-title">Memuat…</h1>
+    <p id="gate-text" class="quiet"></p>
+    <form id="gate-form" hidden>
+      <label id="word-label" for="word" hidden>Kata sandi</label>
+      <input id="word" type="password" autocomplete="off" hidden>
+      <p id="wrong" class="wrong" role="alert"></p>
+      <button class="main">Buka teks</button>
+    </form>
+    <noscript>Halaman ini butuh JavaScript untuk membuka kunci teksnya.</noscript>
+  </section>
+  <section id="note" hidden>
+    <div class="bar">
+      <div class="what"><h1 id="name"></h1><span id="size" class="quiet"></span></div>
+      <div class="acts">
+        <div id="views" class="views" role="group" aria-label="Tampilan" hidden>
+          <button id="as-table" aria-pressed="true">Tabel</button><button id="as-text" aria-pressed="false">Teks</button>
+        </div>
+        <button id="save">Unduh</button>
+        <button id="copy" class="main">Salin semua</button>
+      </div>
+    </div>
+    <p id="once" class="once" hidden>Tautan ini sudah terpakai. Salin dulu sebelum halaman ditutup.</p>
+    <div id="table" class="box" hidden></div>
+    <pre id="text" class="box" tabindex="0"></pre>
+  </section>
+</main>
+<footer class="quiet">Teks dikunci sebelum dikirim. Server tidak bisa membacanya.</footer>
+<div id="toast" role="status"></div>
+</body>
+</html>

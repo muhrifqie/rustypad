@@ -26,6 +26,7 @@ pub const GROUPS: [Group; 9] = [
         ("ctrl-alt-s", "Simpan semua"),
         ("ctrl-alt-h", "Riwayat versi"),
         ("ctrl-alt-d", "Bandingkan"),
+        ("ctrl-alt-b", "Bagikan lewat tautan"),
         ("ctrl-w", "Tutup tab"),
         ("ctrl-tab", "Tab berikutnya"),
         ("ctrl-shift-tab", "Tab sebelumnya"),

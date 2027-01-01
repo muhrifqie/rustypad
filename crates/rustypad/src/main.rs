@@ -30,6 +30,8 @@ mod prefs;
 mod results;
 mod scroll;
 mod session;
+mod share;
+mod share_page;
 mod state;
 mod tab;
 mod table;
