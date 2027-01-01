@@ -61,14 +61,13 @@ pub fn comment(language: &str, path: Option<&Path>) -> Option<&'static str> {
     Some(match language {
         "python" | "toml" | "yaml" | "bash" => "#",
         "sql" => "--",
-        "json" | "markdown" | "html" | "css" => return None,
-        "text" => match path?.extension()?.to_str()?.to_lowercase().as_str() {
+        "json" | "html" | "css" => return None,
+        "text" => match path.and_then(Path::extension).and_then(|e| e.to_str()).unwrap_or_default().to_lowercase().as_str() {
             "ini" | "reg" | "ahk" | "asm" => ";",
             "bat" | "cmd" => "REM ",
             "lua" | "hs" => "--",
             "ps1" | "psm1" | "rb" | "pl" | "r" | "conf" | "cfg" | "env" | "tf" | "gitignore" => "#",
-            "cs" | "kt" | "swift" | "dart" | "scala" | "zig" => "//",
-            _ => return None,
+            _ => "//",
         },
         _ => "//",
     })
@@ -85,7 +84,9 @@ mod tests {
         assert_eq!(of(None), "text");
         assert_eq!(comment("python", None), Some("#"));
         assert_eq!(comment("text", Some(Path::new("a.ini"))), Some(";"));
-        assert_eq!(comment("text", Some(Path::new("a.txt"))), None);
+        assert_eq!(comment("text", Some(Path::new("a.txt"))), Some("//"));
+        assert_eq!(comment("text", None), Some("//"));
+        assert_eq!(comment("json", None), None);
         // every language a file name gives can be picked too
         for ext in ["rs", "py", "js", "ts", "tsx", "html", "css", "json", "md", "toml", "yml", "sh", "sql", "c", "cpp", "go", "java", "php"] {
             let language = of(Some(Path::new(&format!("a.{ext}"))));

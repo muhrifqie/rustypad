@@ -11,7 +11,8 @@ actions!(
     [
         NewTab, OpenFile, Save, SaveAs, SaveAll, CloseTab, NextTab, PrevTab, Quit, FindNext, FindPrev, ToggleWrap, ToggleNumbers,
         ToggleSpaces, ZoomIn, ZoomOut, ZoomReset,
-        FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine, TextMenu
+        FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine, TextMenu,
+        BlockUp, BlockDown, BlockLeft, BlockRight, BlockHome, BlockEnd
     ]
 );
 
@@ -53,6 +54,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f1", CommandPalette, ctx),
         KeyBinding::new("ctrl-g", GoToLine, text),
         KeyBinding::new("alt-j", SelectNext, text),
+        KeyBinding::new("alt-shift-up", BlockUp, text),
+        KeyBinding::new("alt-shift-down", BlockDown, text),
+        KeyBinding::new("alt-shift-left", BlockLeft, text),
+        KeyBinding::new("alt-shift-right", BlockRight, text),
+        KeyBinding::new("alt-shift-home", BlockHome, text),
+        KeyBinding::new("alt-shift-end", BlockEnd, text),
         KeyBinding::new("ctrl-shift-l", SelectSame, text),
         KeyBinding::new("ctrl-/", ToggleComment, text),
         KeyBinding::new("ctrl-q", ToggleComment, text),

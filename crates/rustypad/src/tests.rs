@@ -487,3 +487,65 @@ fn the_palette_runs_commands_and_goes_to_lines(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(ws.read_with(cx, |ws, _| ws.palette.is_none()));
 }
+
+#[gpui::test]
+fn a_block_stays_straight_past_short_lines(cx: &mut TestAppContext) {
+    let dir = temp_dir("block");
+    let file = write(&dir.join("a.txt"), b"awdadaw\nda\n\nawd  ok");
+    let (ws, cx) = start(vec![file], cx);
+    // from column 4 down over two short lines
+    cx.simulate_keystrokes("right right right right alt-shift-down alt-shift-down alt-shift-down");
+    cx.simulate_input("xy");
+    assert_eq!(text(&ws, cx), "awdaxydaw\nda  xy\n    xy\nawd xy ok");
+    // the carets stay a block: one column wider to the left, and out with it
+    cx.simulate_keystrokes("alt-shift-left alt-shift-left delete");
+    assert_eq!(text(&ws, cx), "awdadaw\nda  \n    \nawd  ok");
+    cx.simulate_keystrokes("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(text(&ws, cx), "awdadaw\nda\n\nawd  ok");
+}
+
+#[gpui::test]
+fn a_short_line_keeps_its_letters_when_a_block_goes(cx: &mut TestAppContext) {
+    let dir = temp_dir("block-back");
+    let file = write(&dir.join("a.txt"), b"abcdef\nab\nabcdef");
+    let (ws, cx) = start(vec![file], cx);
+    cx.simulate_keystrokes("right right right right alt-shift-down alt-shift-down backspace");
+    assert_eq!(text(&ws, cx), "abcef\nab\nabcef");
+    // a copied block goes back in line by line
+    cx.simulate_keystrokes("ctrl-home alt-shift-down alt-shift-down alt-shift-right alt-shift-right ctrl-x");
+    assert_eq!(text(&ws, cx), "cef\n\ncef");
+    cx.simulate_keystrokes("end alt-shift-home");
+    cx.simulate_keystrokes("ctrl-home right right right right ctrl-home alt-shift-down alt-shift-down alt-shift-right alt-shift-right alt-shift-right alt-shift-left alt-shift-left alt-shift-left ctrl-v");
+    assert_eq!(text(&ws, cx), "abcef\nab\nabcef");
+}
+
+#[gpui::test]
+fn alt_and_the_mouse_select_a_block_where_the_pointer_is(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, point, px};
+    let dir = temp_dir("block-mouse");
+    let file = write(&dir.join("a.txt"), b"awdadaw\nda\n\nawd  ok");
+    let (ws, cx) = start(vec![file], cx);
+    let place = |at: usize, cx: &VisualTestContext| {
+        let b = active(&ws, cx).read_with(cx, |t, cx| t.state.read(cx).range_to_bounds(&(at..at)).expect("on screen"));
+        point(b.left() + px(1.), b.center().y)
+    };
+    let (from, to) = (place(4, cx), place(6, cx));
+    for (shift, letter) in [(true, "|"), (false, "-")] {
+        let keys = Modifiers { alt: true, shift, ..Default::default() };
+        cx.simulate_mouse_down(from, MouseButton::Left, keys);
+        // down into the empty part below the text
+        cx.simulate_mouse_move(point(to.x, to.y + px(300.)), MouseButton::Left, keys);
+        cx.simulate_mouse_up(point(to.x, to.y + px(300.)), MouseButton::Left, keys);
+        cx.simulate_input(letter);
+        assert_eq!(text(&ws, cx), format!("awda{letter}w\nda  {letter}\n    {letter}\nawd {letter}k"), "shift: {shift}");
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(text(&ws, cx), "awdadaw\nda\n\nawd  ok");
+    }
+    // Alt and a click adds a caret
+    cx.simulate_keystrokes("ctrl-home");
+    let keys = Modifiers { alt: true, ..Default::default() };
+    cx.simulate_mouse_down(place(9, cx), MouseButton::Left, keys);
+    cx.simulate_mouse_up(place(9, cx), MouseButton::Left, keys);
+    cx.simulate_input("+");
+    assert_eq!(text(&ws, cx), "+awdadaw\nd+a\n\nawd  ok");
+}

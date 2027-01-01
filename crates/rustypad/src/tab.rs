@@ -6,18 +6,20 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{
     Copy, Cut, Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecoration, OverviewRulerDecorationCollection, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _,
-    TabSize,
+    Backspace, Delete, Paste, TabSize, TextDecoration, TextDecorationCollection,
 };
 use gpui_kit::*;
 use inal_panes::{PaneItem, TabBadge};
 use inal_ui::icons::IconName;
 use inal_ui::{Settings, Theme};
 
+use crate::block::{self, Erase};
 use crate::caret::Caret;
 use crate::document::{self, Encoding, Format, Loaded, Stamp};
 use crate::find::{self, Query, Replacement, Step};
 use crate::keys;
 use crate::language;
+use crate::notes;
 use crate::state::SavedTab;
 use crate::text_tools::{self, Edit, Tool};
 
@@ -48,6 +50,9 @@ pub struct EditorTab {
     backup: Option<String>,
     backed_up: Option<u64>,
     search: TabSearch,
+    /// The comments in text that has no highlighter.
+    notes: TextDecorationCollection,
+    notes_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -125,6 +130,7 @@ impl EditorTab {
     pub fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
         self.picked = (language != language::of(self.path.as_deref())).then_some(language);
         self.state.update(cx, |s, cx| s.set_highlighter(language, cx));
+        self.mark_notes(cx);
         cx.notify();
     }
 
@@ -157,6 +163,7 @@ impl EditorTab {
         });
         let caret = cx.new(|cx| Caret::new(state.clone(), window, cx));
         let marks = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
+        let notes = state.update(cx, |s, cx| s.create_decorations_collection(Vec::new(), cx));
         let here_mark = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         let ruler = state.update(cx, |s, cx| s.create_overview_ruler_decorations_collection(Vec::new(), cx));
         let subs = vec![
@@ -181,10 +188,13 @@ impl EditorTab {
                     s.set_show_whitespaces(spaces, window, cx);
                 });
             }),
-            cx.observe_global::<Theme>(|_, cx| cx.notify()),
+            cx.observe_global::<Theme>(|this, cx| {
+                this.mark_notes(cx);
+                cx.notify();
+            }),
         ];
         let saved = state.read(cx).text().clone();
-        Self {
+        let mut this = Self {
             state,
             caret,
             path,
@@ -199,8 +209,12 @@ impl EditorTab {
             backup: None,
             backed_up: None,
             search: TabSearch { query: None, hits: Vec::new(), at: None, marks, here: None, here_mark, ruler, shown: false, then: None, task: None },
+            notes,
+            notes_task: None,
             _subs: subs,
-        }
+        };
+        this.mark_notes(cx);
+        this
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -240,6 +254,7 @@ impl EditorTab {
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.edits += 1;
+        self.mark_notes(cx);
         self.refresh_dirty(cx);
         if self.search.shown && self.search.query.is_some() {
             self.run_search(None, cx);
@@ -418,6 +433,114 @@ impl EditorTab {
         self.state.update(cx, |s, cx| s.set_selections(all, cx));
     }
 
+    // ---- comments in plain text ------------------------------------------------------------------------------------
+
+    fn mark_notes(&mut self, cx: &mut Context<Self>) {
+        let language = self.language();
+        let sign = language::comment(language, self.path.as_deref()).filter(|_| matches!(language, "text" | "markdown"));
+        let Some(sign) = sign else {
+            self.notes_task = None;
+            return self.notes.set(Vec::new(), cx);
+        };
+        let text = self.state.read(cx).text().clone();
+        if text.len() <= BIG {
+            return self.show_notes(notes::find(&text.to_string(), sign, MARKS_MAX), cx);
+        }
+        self.notes_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let found = cx.background_executor().spawn(async move { notes::find(&text.to_string(), sign, MARKS_MAX) }).await;
+            let _ = this.update(cx, |this, cx| this.show_notes(found, cx));
+        }));
+    }
+
+    /// Green and slanted, as Notepad++ has comments.
+    fn show_notes(&mut self, found: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        let color = if Theme::get(cx).palette().dark { rgb(0x7ec98f) } else { rgb(0x1a7f37) };
+        let style = HighlightStyle { color: Some(color.into()), font_style: Some(FontStyle::Italic), ..Default::default() };
+        self.notes.set(found.into_iter().map(|r| TextDecoration::new(r, style)).collect(), cx);
+    }
+
+    // ---- block of columns ------------------------------------------------------------------------------------------
+
+    /// Moves the block's corner with the caret; with no block yet it starts at the selection.
+    fn extend_block(&mut self, rows: isize, cols: isize, cx: &mut Context<Self>) {
+        self.move_block(cx, |_, head| block::Cell { row: head.row.saturating_add_signed(rows), col: head.col.saturating_add_signed(cols) });
+    }
+
+    fn move_block(&mut self, cx: &mut Context<Self>, to: impl Fn(&Rope, block::Cell) -> block::Cell) {
+        let (anchor, head) = match self.caret.read(cx).block(cx) {
+            Some(b) => (b.anchor, b.head),
+            None => block::ends(self.state.read(cx)),
+        };
+        let text = self.state.read(cx).text().clone();
+        let mut head = to(&text, head);
+        head.row = head.row.min(text.lines_len().saturating_sub(1));
+        self.caret.update(cx, |c, cx| c.set_block(anchor, head, cx));
+    }
+
+    fn block_to_end(&mut self, cx: &mut Context<Self>) {
+        let rows = self.caret.read(cx).block(cx).map_or_else(
+            || {
+                let (a, h) = block::ends(self.state.read(cx));
+                a.row.min(h.row)..a.row.max(h.row) + 1
+            },
+            |b| b.rows(),
+        );
+        self.move_block(cx, |text, head| {
+            let longest = rows.clone().map(|row| block::width(&text.slice_line(row).to_string())).max().unwrap_or(0);
+            block::Cell { col: longest, ..head }
+        });
+    }
+
+    /// Writes into the block when the editor itself cannot: some line is too short. `false`: the editor should do it.
+    fn write_block(&mut self, new: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let text = self.state.read(cx).text().clone();
+        let Some(block) = self.caret.read(cx).block(cx).filter(|b| b.has_short_lines(&text) || new.contains('\n')).cloned() else { return false };
+        let lines: Vec<&str> = new.lines().collect();
+        // a copied block goes back in line by line
+        let edit = match lines.len() {
+            0 => return false,
+            1 => block.write(&text, |_| lines[0].to_string()),
+            n if n == block.rows().len() => block.write(&text, |i| lines[i].to_string()),
+            _ => return false,
+        };
+        let carets = edit.carets.iter().map(|at| (*at..*at, false)).collect();
+        self.apply(Edit { range: edit.range, text: edit.text, select: 0..0 }, window, cx);
+        self.state.update(cx, |s, cx| s.set_selections(carets, cx));
+        self.caret.update(cx, |c, cx| c.end_block(cx));
+        true
+    }
+
+    fn erase_block(&mut self, what: Erase, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(block) = self.caret.read(cx).block(cx).cloned() else { return false };
+        let (edit, col) = block.erase(&self.state.read(cx).text().clone(), what);
+        let at = edit.carets[0];
+        self.apply(Edit { range: edit.range, text: edit.text, select: at..at }, window, cx);
+        let (anchor, head) = (block::Cell { col, ..block.anchor }, block::Cell { col, ..block.head });
+        self.caret.update(cx, |c, cx| c.set_block(anchor, head, cx));
+        true
+    }
+
+    fn copy_block(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let text = self.state.read(cx).text().clone();
+        let Some(copied) = self.caret.read(cx).block(cx).filter(|b| !b.cols().is_empty()).map(|b| b.copy(&text)) else { return false };
+        cx.write_to_clipboard(ClipboardItem::new_string(copied));
+        !cut || self.erase_block(Erase::Selected, window, cx)
+    }
+
+    fn block_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &e.keystroke;
+        if key.key == "escape" {
+            return self.caret.update(cx, |c, cx| c.end_block(cx));
+        }
+        // (AltGr is Ctrl and Alt together)
+        let types = !key.modifiers.platform && key.modifiers.control == key.modifiers.alt;
+        let letter = key.key_char.as_ref().filter(|c| types && !c.chars().any(char::is_control)).cloned();
+        if letter.is_some_and(|c| self.write_block(&c, window, cx)) {
+            cx.stop_propagation();
+        }
+    }
+
     /// Copying or cutting with nothing selected takes the whole line, as in Notepad++.
     fn take_line(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (text, selection) = self.text_and_selection(cx);
@@ -586,8 +709,35 @@ impl Render for EditorTab {
         let p = theme.palette();
         let gutter = GutterStyle::default().with_gap(px(14.)).with_line_number_color(p.text_tertiary).with_active_line_number_color(p.accent);
         div()
-            .capture_action(cx.listener(|this, _: &Cut, window, cx| this.take_line(true, window, cx)))
-            .capture_action(cx.listener(|this, _: &Copy, window, cx| this.take_line(false, window, cx)))
+            .capture_action(cx.listener(|this, _: &Cut, window, cx| {
+                if this.copy_block(true, window, cx) { cx.stop_propagation() } else { this.take_line(true, window, cx) }
+            }))
+            .capture_action(cx.listener(|this, _: &Copy, window, cx| {
+                if this.copy_block(false, window, cx) { cx.stop_propagation() } else { this.take_line(false, window, cx) }
+            }))
+            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                let new = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+                if this.write_block(&new.replace("\r\n", "\n"), window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
+                if this.erase_block(Erase::Back, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Delete, window, cx| {
+                if this.erase_block(Erase::Forward, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_key_down(cx.listener(Self::block_key))
+            .on_action(cx.listener(|this, _: &keys::BlockUp, _, cx| this.extend_block(-1, 0, cx)))
+            .on_action(cx.listener(|this, _: &keys::BlockDown, _, cx| this.extend_block(1, 0, cx)))
+            .on_action(cx.listener(|this, _: &keys::BlockLeft, _, cx| this.extend_block(0, -1, cx)))
+            .on_action(cx.listener(|this, _: &keys::BlockRight, _, cx| this.extend_block(0, 1, cx)))
+            .on_action(cx.listener(|this, _: &keys::BlockHome, _, cx| this.move_block(cx, |_, head| block::Cell { col: 0, ..head })))
+            .on_action(cx.listener(|this, _: &keys::BlockEnd, _, cx| this.block_to_end(cx)))
             .size_full()
             .flex()
             .flex_col()

@@ -6414,6 +6414,7 @@ dependencies = [
  "rf-glass",
  "serde",
  "toml 0.8.23",
+ "unicode-width",
  "web-time",
  "windows",
 ]

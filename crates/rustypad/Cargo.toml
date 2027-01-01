@@ -27,6 +27,7 @@ web-time.workspace = true
 futures.workspace = true
 encoding_rs.workspace = true
 regex.workspace = true
+unicode-width = "0.2"
 raw-window-handle = "0.6"
 
 # the grammars are C, which the browser preview can't compile

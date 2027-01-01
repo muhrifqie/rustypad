@@ -6,12 +6,14 @@ use std::time::Duration;
 
 use gpui_kit::base::input::{DiagnosticColors, InputEditorStyle};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::input::{EditorState, InputEditsEvent, TextDecoration, TextDecorationCollection};
+use gpui_kit::component::input::{EditorState, InputEditsEvent, RopeExt as _, TextDecoration, TextDecorationCollection};
 use gpui_kit::*;
 use inal_ui::motion::ease::{ease_out_cubic, smoothstep};
 use inal_ui::motion::{Clock, Motion, Spring};
 use inal_ui::{Settings, Theme};
 use web_time::Instant;
+
+use crate::block::{self, Block, Cell};
 
 /// Critically damped and quick (about 70 ms to settle), so it never runs past a letter.
 const GLIDE: Spring = Spring::critical(55.0);
@@ -27,6 +29,21 @@ const LETTER: Duration = Duration::from_millis(150);
 /// More than this at once is a paste: it is simply there.
 const LETTER_MAX: usize = 8;
 const WIDTH: Pixels = px(2.);
+/// The pointer moved less than this: a click.
+const CLICK: Pixels = px(4.);
+/// How often the text moves on while a block is dragged past its edge.
+const SCROLL_STEP: Duration = Duration::from_millis(40);
+
+/// Alt and the mouse: a block from where the button went down.
+struct Drag {
+    from: Cell,
+    /// Where the button went down, in the window and in the text.
+    down: Point<Pixels>,
+    offset: usize,
+    shift: bool,
+    moved: bool,
+    pointer: Point<Pixels>,
+}
 
 pub struct Caret {
     editor: Entity<EditorState>,
@@ -43,6 +60,11 @@ pub struct Caret {
     wake: Option<Task<()>>,
     /// Wheel travel not yet turned into a zoom step.
     wheel: f32,
+    block: Option<Block>,
+    drag: Option<Drag>,
+    scroller: Option<Task<()>>,
+    /// One letter's width.
+    cell: Pixels,
     _sub: Subscription,
 }
 
@@ -62,6 +84,10 @@ impl Caret {
             stepping: false,
             wake: None,
             wheel: 0.,
+            block: None,
+            drag: None,
+            scroller: None,
+            cell: px(8.),
             _sub: sub,
         }
     }
@@ -103,23 +129,155 @@ impl Caret {
         }
     }
 
+    pub fn block(&self, cx: &App) -> Option<&Block> {
+        self.block.as_ref().filter(|b| b.is_current(self.editor.read(cx)))
+    }
+
+    pub fn set_block(&mut self, anchor: Cell, head: Cell, cx: &mut Context<Self>) {
+        self.block = Some(self.editor.update(cx, |s, cx| Block::select(anchor, head, s, cx)));
+        cx.notify();
+    }
+
+    pub fn end_block(&mut self, cx: &mut Context<Self>) {
+        self.block = None;
+        cx.notify();
+    }
+
+    /// The line and column under the pointer, also past the line's end or below the last line.
+    fn cell_at(&self, at: Point<Pixels>, cx: &App) -> (Cell, usize) {
+        let s = self.editor.read(cx);
+        let (input, text) = (s.input_bounds(), s.text());
+        let mut y = at.y.clamp(input.top(), input.bottom() - px(1.));
+        if let Some(last) = s.row_bounds(text.lines_len().saturating_sub(1)) {
+            y = y.min(last.bottom() - px(1.));
+        }
+        let (offset, _) = s.index_for_mouse_position(point(at.x, y));
+        let mut cell = block::cell_of(text, offset);
+        if offset == text.line_end_offset(cell.row) && let Some(end) = s.range_to_bounds(&(offset..offset)) {
+            cell.col += ((at.x - end.left()) / self.cell).round().max(0.) as usize;
+        }
+        (cell, offset)
+    }
+
+    fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.read(cx).focus_handle(cx).focus(window, cx);
+        let (from, offset) = self.cell_at(e.position, cx);
+        self.drag = Some(Drag { from, down: e.position, offset, shift: e.modifiers.shift, moved: false, pointer: e.position });
+        if e.modifiers.shift {
+            self.set_block(from, from, cx);
+        }
+        cx.notify();
+    }
+
+    fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = &mut self.drag else { return };
+        if e.pressed_button != Some(MouseButton::Left) {
+            return self.mouse_up(cx);
+        }
+        drag.pointer = e.position;
+        drag.moved |= (e.position.x - drag.down.x).abs() > CLICK || (e.position.y - drag.down.y).abs() > CLICK;
+        if !drag.moved {
+            return;
+        }
+        self.drag_on(cx);
+        if self.past_edge(cx).is_some() && self.scroller.is_none() {
+            self.scroller = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(SCROLL_STEP).await;
+                    if !this.update(cx, |this, cx| this.scroll_on(cx)).unwrap_or(false) {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn mouse_up(&mut self, cx: &mut Context<Self>) {
+        self.scroller = None;
+        // Alt and a click: one more caret
+        if let Some(drag) = self.drag.take().filter(|d| !d.moved && !d.shift) {
+            self.editor.update(cx, |s, cx| s.add_selection(drag.offset..drag.offset, cx));
+        }
+    }
+
+    fn drag_on(&mut self, cx: &mut Context<Self>) {
+        let Some((from, pointer)) = self.drag.as_ref().map(|d| (d.from, d.pointer)) else { return };
+        let (to, _) = self.cell_at(pointer, cx);
+        if self.block(cx).is_none_or(|b| (b.anchor, b.head) != (from, to)) {
+            self.set_block(from, to, cx);
+        }
+    }
+
+    /// How far the text should move: the pointer is dragged above or below it.
+    fn past_edge(&self, cx: &App) -> Option<Pixels> {
+        let (at, input) = (self.drag.as_ref()?.pointer.y, self.editor.read(cx).input_bounds());
+        let line = self.editor.read(cx).line_height()?;
+        if at < input.top() {
+            Some(line)
+        } else {
+            (at > input.bottom()).then_some(-line)
+        }
+    }
+
+    /// False when there is nothing left to do.
+    fn scroll_on(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(by) = self.past_edge(cx) else {
+            self.scroller = None;
+            return false;
+        };
+        self.drag_on(cx);
+        self.editor.update(cx, |s, cx| {
+            let y = (s.scroll_y_f64() + f64::from(f32::from(by))).min(0.);
+            s.set_scroll_y_f64(y, cx);
+        });
+        true
+    }
+
+    /// The part of the block past the lines' ends, which the editor does not paint.
+    fn paint_block(&self, clip: Bounds<Pixels>, window: &mut Window, cx: &App) {
+        let Some(block) = self.block(cx) else { return };
+        let (s, cols) = (self.editor.read(cx), block.cols());
+        let color = cx.theme().selection;
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            for row in block.rows().filter(|row| s.row_bounds(*row).is_some()) {
+                let end = s.text().line_end_offset(row);
+                let width = block::width(&s.text().slice_line(row).to_string());
+                let (from, Some(b)) = (cols.start.max(width), s.range_to_bounds(&(end..end))) else { continue };
+                if from < cols.end {
+                    let left = b.left() + self.cell * (from - width) as f32;
+                    window.paint_quad(fill(Bounds::new(point(left, b.top()), size(self.cell * (cols.end - from) as f32, b.size.height)), color));
+                }
+            }
+        });
+    }
+
     fn paint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let font = Theme::get(cx).fonts.mono(FontWeight::NORMAL, FontStyle::Normal);
+        let font = window.text_system().resolve_font(&font);
+        if let Ok(cell) = window.text_system().ch_advance(font, px(Theme::get(cx).fonts.mono_size)) {
+            self.cell = cell;
+        }
         let (carets, clip, line, scroll) = {
             let s = self.editor.read(cx);
+            // a caret of the block may stand past its line's end
+            let block = self.block(cx);
+            let past = |head: usize| block.map_or(px(0.), |b| self.cell * b.head.col.saturating_sub(block::cell_of(s.text(), head).col) as f32);
             let (Some(main), Some(text), Some(line)) = (s.prepaint_caret_geometry(), s.text_bounds(), s.line_height()) else { return };
             let main = main.cursor_bounds();
             // the editor draws one caret per selection; the others stay where they are
             let others = s.selections().into_iter().skip(1).filter_map(|(r, reversed)| {
                 let head = if reversed { r.start } else { r.end };
                 let b = s.range_to_bounds(&(head..head))?;
-                Some(point(b.left(), b.top() + (line - main.size.height) / 2.))
+                Some(point(b.left() + past(head), b.top() + (line - main.size.height) / 2.))
             });
-            let carets: Vec<Point<Pixels>> = std::iter::once(main.origin).chain(others).collect();
+            let first = main.origin + point(past(s.cursor()), px(0.));
+            let carets: Vec<Point<Pixels>> = std::iter::once(first).chain(others).collect();
             let input = s.input_bounds();
             let left = text.left() + s.line_number_width() - px(1.);
             let clip = Bounds::from_corners(point(left, input.top()), input.bottom_right());
             (carets, clip, main.size.height, point(s.scroll_offset().x, px(s.scroll_y_f64() as f32)))
         };
+        self.paint_block(clip, window, cx);
         let focused = self.editor.read(cx).focus_handle(cx).is_focused(window) && window.is_window_active();
         let now = Instant::now();
         self.clock.tick(now);
@@ -161,6 +319,12 @@ impl Caret {
                 })
             });
         }
+    }
+
+    /// Not the line numbers.
+    fn is_text(&self, at: Point<Pixels>, cx: &App) -> bool {
+        let s = self.editor.read(cx);
+        s.text_bounds().is_some_and(|text| at.x >= text.left() + s.line_number_width() - px(1.))
     }
 
     /// Ctrl and the wheel zoom, whatever is under the pointer in the text.
@@ -221,12 +385,42 @@ impl Render for Caret {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (this, editor) = (cx.entity(), self.editor.clone());
         canvas(
-            move |_, _, cx| {
+            move |bounds, window, cx| {
                 let style = no_caret(cx);
                 editor.update(cx, |s, _| s.set_editor_style(style));
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
             },
-            move |bounds, _, window, cx| {
+            move |bounds, hitbox, window, cx| {
                 this.update(cx, |this, cx| this.paint(window, cx));
+                // before the editor, whose own block stops at every line's end
+                window.on_mouse_event({
+                    let this = this.clone();
+                    move |e: &MouseDownEvent, phase, window, cx| {
+                        let alt = e.button == MouseButton::Left && e.modifiers.alt && !e.modifiers.control;
+                        if phase == DispatchPhase::Capture && alt && hitbox.is_hovered(window) && this.read(cx).is_text(e.position, cx) {
+                            cx.stop_propagation();
+                            this.update(cx, |this, cx| this.mouse_down(e, window, cx));
+                        }
+                    }
+                });
+                if this.read(cx).drag.is_some() {
+                    window.on_mouse_event({
+                        let this = this.clone();
+                        move |e: &MouseMoveEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                this.update(cx, |this, cx| this.mouse_move(e, cx));
+                            }
+                        }
+                    });
+                    window.on_mouse_event({
+                        let this = this.clone();
+                        move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                this.update(cx, |this, cx| this.mouse_up(cx));
+                            }
+                        }
+                    });
+                }
                 window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
                     // before the editor scrolls
                     if phase == DispatchPhase::Capture && e.modifiers.control && bounds.contains(&e.position) {
