@@ -7,7 +7,7 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Replace, RopeExt as _, 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_panes::{ItemId, PaneId};
+use inal_panes::{ItemId, PaneId, SplitDirection};
 use inal_ui::icons::IconName;
 use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, TEXT, Theme, size::{FOLLOW, scale}, ui};
@@ -86,6 +86,7 @@ impl Workspace {
     pub(crate) fn open_popup(&mut self, kind: PopupKind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab(cx) else { return };
         let table = tab.read(cx).is_table();
+        let split = self.is_split(cx);
         let (format, language, editor) = {
             let t = tab.read(cx);
             (t.format(), t.language(), t.focus_handle(cx))
@@ -170,6 +171,10 @@ impl Workspace {
                     .entry("Penanda berikutnya", Box::new(keys::NextBookmark), &editor)
                     .entry("Penanda sebelumnya", Box::new(keys::PrevBookmark), &editor),
                 PopupKind::View => m
+                    .entry("Bagi layar ke kanan", Box::new(keys::SplitRight), &editor)
+                    .entry("Bagi layar ke bawah", Box::new(keys::SplitDown), &editor)
+                    .when(split, |m| m.entry("Gabungkan layar", Box::new(keys::JoinPanes), &editor).entry("Ke panel sebelah", Box::new(keys::NextPane), &editor))
+                    .separator()
                     .item(menu_entry("Mode tabel", Box::new(keys::ToggleTable), &editor).checked(table))
                     .item(menu_entry("Bungkus kata", Box::new(keys::ToggleWrap), &editor).checked(settings.word_wrap))
                     .item(menu_entry("Nomor baris", Box::new(keys::ToggleNumbers), &editor).checked(settings.line_numbers))
@@ -242,6 +247,7 @@ impl Workspace {
                     }))
                 }),
                 PopupKind::Tab { pane, item, .. } => {
+                    let more = tabs.iter().filter(|t| t.0 == pane).count() > 1;
                     let on_panes = |label: &'static str, f: fn(&mut inal_panes::PaneGroup, PaneId, ItemId, &mut Window, &mut Context<inal_panes::PaneGroup>)| {
                         let weak = weak.clone();
                         PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -251,7 +257,14 @@ impl Workspace {
                     let m = m
                         .item(on_panes("Tutup", |p, pane, item, window, cx| p.close_item(pane, item, false, window, cx)))
                         .item(on_panes("Tutup tab lain", |p, pane, item, window, cx| p.close_other_items(pane, item, window, cx)))
-                        .item(on_panes("Tutup tab di kanan", |p, pane, item, window, cx| p.close_items_right_of(pane, item, window, cx)));
+                        .item(on_panes("Tutup tab di kanan", |p, pane, item, window, cx| p.close_items_right_of(pane, item, window, cx)))
+                        .separator();
+                    let m = [("Pindah ke kanan", SplitDirection::Right), ("Pindah ke bawah", SplitDirection::Down)].into_iter().filter(|_| more).fold(m, |m, (label, dir)| {
+                        let weak = weak.clone();
+                        m.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                            weak.update(cx, |this, cx| this.split_tab(pane, item, dir, window, cx)).ok();
+                        }))
+                    });
                     match path {
                         Some(path) => m.separator().item(PopupMenuItem::new("Salin lokasi berkas").on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
@@ -425,6 +438,7 @@ impl Workspace {
         };
         let can_save = self.active_tab(cx).is_some_and(|t| t.read(cx).is_dirty() || t.read(cx).path().is_none());
         let table = self.active_tab(cx).is_some_and(|t| t.read(cx).is_table());
+        let split = self.is_split(cx);
         let can_save_all = self.unsaved(cx).next().is_some();
         let weak = cx.weak_entity();
         // every button runs the action its menu entry and shortcut run, on the text
@@ -466,8 +480,9 @@ impl Workspace {
             .child(button("zoom-out", IconName::ZoomOut, "Perkecil teks", Some("ctrl--"), Box::new(keys::ZoomOut)))
             .child(line())
             .child(button("mark", IconName::CircleCheck, "Tandai digunakan", Some("ctrl-1"), Box::new(keys::MarkUsed)))
-            .child(button("lines", IconName::SortDescending, "Saring baris", Some("ctrl-alt-f"), Box::new(keys::FilterLines)))
-            .child(button("table", IconName::Columns2, "Mode tabel", Some("ctrl-shift-t"), Box::new(keys::ToggleTable)).active(table))
+            .child(button("lines", IconName::Funnel, "Saring baris", Some("ctrl-alt-f"), Box::new(keys::FilterLines)))
+            .child(button("table", IconName::Table2, "Mode tabel", Some("ctrl-shift-t"), Box::new(keys::ToggleTable)).active(table))
+            .child(button("split", IconName::Columns2, if split { "Gabungkan layar" } else { "Bagi layar" }, Some("ctrl-\\"), Box::new(keys::ToggleSplit)).active(split))
             .child(line())
             .child(button("wrap", IconName::TextWrap, "Bungkus kata", Some("alt-z"), Box::new(keys::ToggleWrap)).active(wrap))
             .child(button("spaces", IconName::Pilcrow, "Tampilkan spasi", None, Box::new(keys::ToggleSpaces)).active(spaces))

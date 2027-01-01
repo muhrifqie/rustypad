@@ -36,6 +36,27 @@ impl SerializedNode {
             SerializedNode::Split { children, .. } => children.iter().map(|c| c.pane_count()).sum(),
         }
     }
+
+    /// Every item, pane by pane in reading order.
+    pub fn items(&self) -> Vec<&String> {
+        match self {
+            SerializedNode::Pane { items, .. } => items.iter().collect(),
+            SerializedNode::Split { children, .. } => children.iter().flat_map(|c| c.items()).collect(),
+        }
+    }
+
+    /// The same layout with other names for the items; those without one are left out.
+    pub fn renamed(&self, name: &dyn Fn(&str) -> Option<String>) -> Self {
+        match self {
+            SerializedNode::Pane { active, items } => {
+                let before = items.iter().take(*active).filter(|i| name(i).is_some()).count();
+                SerializedNode::Pane { active: before, items: items.iter().filter_map(|i| name(i)).collect() }
+            }
+            SerializedNode::Split { axis, weights, children } => {
+                SerializedNode::Split { axis: *axis, weights: weights.clone(), children: children.iter().map(|c| c.renamed(name)).collect() }
+            }
+        }
+    }
 }
 
 /// The saved form of `tree`; `pane` describes each live pane.

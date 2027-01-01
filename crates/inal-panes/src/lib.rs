@@ -576,6 +576,57 @@ impl PaneGroup {
         SerializedLayout { active, root }
     }
 
+    /// Puts the open items where `layout` has them, by their `persist_id`. Those it does not name go to its first pane.
+    pub fn arrange(&mut self, layout: &SerializedLayout, window: &mut Window, cx: &mut Context<Self>) {
+        let front = self.active_item_id();
+        let mut all: Vec<(Option<String>, Tab)> = Vec::new();
+        for tab in self.panes.drain(..).flat_map(|p| p.tabs) {
+            if let Some(key) = tab.item.as_ref().map(|i| i.persist_id(cx)) {
+                all.push((key, tab));
+            }
+        }
+        let (mut made, mut next) = (Vec::new(), self.next_id);
+        let tree = serial::load(&layout.root, &mut |node| {
+            let SerializedNode::Pane { active, items } = node else { return None };
+            let (mut tabs, mut shown) = (Vec::new(), None);
+            for (i, key) in items.iter().enumerate() {
+                let Some(at) = all.iter().position(|(k, _)| k.as_ref() == Some(key)) else { continue };
+                let tab = all.remove(at).1;
+                if i == *active || shown.is_none() {
+                    shown = Some(tab.id);
+                }
+                tabs.push(tab);
+            }
+            if tabs.is_empty() {
+                return None;
+            }
+            next += 1;
+            let mut pane = Pane::new(PaneId(next), tabs.remove(0));
+            pane.tabs.extend(tabs);
+            pane.active = shown;
+            made.push(pane);
+            Some(PaneId(next))
+        });
+        let mut rest = all.into_iter().map(|(_, tab)| tab);
+        let tree = tree.or_else(|| {
+            next += 1;
+            made.push(Pane::new(PaneId(next), rest.next()?));
+            Some(Tree::new(PaneId(next)))
+        });
+        let Some(tree) = tree else { return };
+        made[0].tabs.extend(rest);
+        self.next_id = next;
+        self.panes = made;
+        (self.zoomed, self.zoom_pane) = (None, None);
+        let leaves = tree.leaves();
+        let holder = self.panes.iter().find(|p| p.tabs.iter().any(|t| Some(t.id) == front)).map(|p| p.id);
+        self.active = leaves.get(layout.active).copied().or(holder).unwrap_or(leaves[0]);
+        self.tree = tree;
+        self.focus_active(window, cx);
+        self.changed(cx);
+        cx.emit(PaneGroupEvent::LayoutChanged);
+    }
+
     /// Splits the active pane, putting `item` in a new pane on the `dir` side, and focuses it.
     pub fn split(&mut self, dir: SplitDirection, item: Box<dyn PaneItem>, window: &mut Window, cx: &mut Context<Self>) {
         let pane = self.active;

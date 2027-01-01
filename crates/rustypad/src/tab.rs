@@ -1135,6 +1135,10 @@ impl PaneItem for TabItem {
         self.0.read(cx).focus_handle(cx)
     }
 
+    fn persist_id(&self, _: &App) -> Option<String> {
+        Some(self.0.entity_id().as_u64().to_string())
+    }
+
     fn can_close(&self, cx: &App) -> bool {
         !self.0.read(cx).is_dirty()
     }

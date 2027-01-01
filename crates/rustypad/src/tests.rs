@@ -655,3 +655,54 @@ fn the_carets_of_a_block_stay_on_their_lines(cx: &mut TestAppContext) {
         assert_eq!(text(&ws, cx), "satu dua\nx\n\ntiga empat", "{keys}");
     }
 }
+
+#[gpui::test]
+fn a_split_window_comes_back_and_joins(cx: &mut TestAppContext) {
+    let dir = temp_dir("split");
+    let data = dir.join("data");
+    let files = ["a", "b", "c"].map(|n| write(&dir.join(format!("{n}.txt")), n.as_bytes()));
+    let panes = |ws: &Entity<Workspace>, cx: &VisualTestContext| {
+        ws.read_with(cx, |ws, cx| {
+            let root = ws.panes.read(cx).serialize(cx).root;
+            let name = |id: &str| ws.tabs.iter().find(|t| t.entity_id().as_u64().to_string() == id).map(|t| t.read(cx).title().to_string());
+            let inal_panes::SerializedNode::Split { children, .. } = root.renamed(&name) else { return vec![root.renamed(&name).items().into_iter().cloned().collect::<Vec<_>>().join(" ")] };
+            children.iter().map(|c| c.items().into_iter().cloned().collect::<Vec<_>>().join(" ")).collect()
+        })
+    };
+    {
+        let (ws, cx) = start_in(data.clone(), files.to_vec(), cx);
+        // the tab in front moves over, with its text
+        cx.simulate_keystrokes("ctrl-\\");
+        assert_eq!(panes(&ws, cx), ["a.txt b.txt", "c.txt"]);
+        cx.simulate_input("x");
+        assert_eq!(text(&ws, cx), "xc");
+        cx.simulate_keystrokes("f8");
+        assert_eq!(text(&ws, cx), "b");
+        cx.run_until_parked();
+        assert!(cx.simulate_close());
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!(panes(&ws, cx), ["a.txt b.txt", "c.txt"]);
+    assert_eq!(text(&ws, cx), "b");
+    cx.simulate_keystrokes("f8");
+    assert_eq!(text(&ws, cx), "xc");
+    cx.simulate_keystrokes("ctrl-\\");
+    assert_eq!(panes(&ws, cx), ["a.txt b.txt c.txt"]);
+    assert_eq!(text(&ws, cx), "xc");
+    assert!(dirty(&ws, cx));
+}
+
+#[gpui::test]
+fn the_only_tab_gets_an_empty_one_beside_it(cx: &mut TestAppContext) {
+    let dir = temp_dir("split-one");
+    let file = write(&dir.join("a.txt"), b"a");
+    let (ws, cx) = start(vec![file], cx);
+    cx.simulate_keystrokes("ctrl-shift-\\");
+    assert_eq!(titles(&ws, cx).len(), 2);
+    assert_eq!(text(&ws, cx), "");
+    // closing it leaves one side
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |ws, cx| ws.is_split(cx)));
+    assert_eq!(text(&ws, cx), "a");
+}

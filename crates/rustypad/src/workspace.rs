@@ -5,7 +5,7 @@ mod chrome;
 mod search;
 mod tools;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -16,7 +16,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::input::{Escape, Replace, Search};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_panes::{ItemId, PaneGroup, PaneGroupEvent, PaneId};
+use inal_panes::{ItemId, PaneGroup, PaneGroupEvent, PaneId, SerializedLayout, SerializedNode, SplitDirection};
 use inal_ui::icons::IconName;
 use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, SettingsError, TEXT, Theme, ui};
@@ -72,7 +72,7 @@ pub(crate) struct Toast {
 }
 
 pub struct Workspace {
-    panes: Entity<PaneGroup>,
+    pub(crate) panes: Entity<PaneGroup>,
     pub(crate) tabs: Vec<Entity<EditorTab>>,
     tab_subs: Vec<(EntityId, Subscription)>,
     focus_handle: FocusHandle,
@@ -254,6 +254,56 @@ impl Workspace {
         cx.notify();
     }
 
+    // ---- split window ----------------------------------------------------------------------------------------------
+
+    pub(crate) fn is_split(&self, cx: &App) -> bool {
+        self.panes.read(cx).panes().len() > 1
+    }
+
+    /// Moves the tab to a new side of the window; the only tab of a side stays and gets an empty one beside it.
+    pub(crate) fn split_tab(&mut self, pane: PaneId, item: ItemId, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.read(cx).pane_items(pane).len() > 1 {
+            self.panes.update(cx, |p, cx| {
+                if let Some(tab) = p.detach_tab(pane, item, window, cx) {
+                    p.split_pane(pane, dir, tab, window, cx);
+                }
+            });
+            return;
+        }
+        let tab = cx.new(|cx| EditorTab::untitled(self.next_untitled, window, cx));
+        self.next_untitled += 1;
+        self.track(tab.clone(), cx);
+        self.panes.update(cx, |p, cx| p.split_pane(pane, dir, Box::new(TabItem(tab)), window, cx));
+    }
+
+    fn split(&mut self, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {
+        let (pane, item) = {
+            let panes = self.panes.read(cx);
+            (panes.active_pane(), panes.active_item_id())
+        };
+        if let Some(item) = item {
+            self.split_tab(pane, item, dir, window, cx);
+        }
+    }
+
+    /// All tabs side by side in one pane again, the same one in front.
+    fn join_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let front = self.active_tab(cx).map(|t| t.entity_id().as_u64().to_string());
+        self.panes.update(cx, |p, cx| {
+            let items: Vec<String> = p.serialize(cx).root.items().into_iter().cloned().collect();
+            let active = items.iter().position(|i| Some(i) == front.as_ref()).unwrap_or(0);
+            p.arrange(&SerializedLayout { active: 0, root: SerializedNode::Pane { active, items } }, window, cx);
+        });
+    }
+
+    fn next_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panes.update(cx, |p, cx| {
+            let all = p.panes();
+            let at = all.iter().position(|id| *id == p.active_pane()).unwrap_or(0);
+            p.activate_pane(all[(at + 1) % all.len()], window, cx);
+        });
+    }
+
     // ---- opening ---------------------------------------------------------------------------------------------------
 
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,11 +335,13 @@ impl Workspace {
         self.opening += self.pending.len();
         cx.spawn_in(window, async move |this, cx| {
             let (mut place, mut front) = (0, None);
+            let mut made = HashMap::new();
             while let Ok(Some((saved, read))) = this.update(cx, |this, _| this.pending.front().map(|t| (t.clone(), this.session.read(t)))) {
                 let got = cx.background_executor().spawn(async move { read() }).await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.opening -= 1;
                     this.pending.pop_front();
+                    let read = got.is_ok();
                     match got {
                         Ok(Restored::File(l)) => {
                             this.add_loaded(l, window, cx);
@@ -316,6 +368,9 @@ impl Workspace {
                             }
                         }
                     }
+                    if let Some(tab) = this.active_tab(cx).filter(|_| read) {
+                        made.insert(place.to_string(), tab.entity_id().as_u64().to_string());
+                    }
                     if place == active {
                         front = this.active_tab(cx);
                     }
@@ -324,6 +379,10 @@ impl Workspace {
                 });
             }
             let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(layout) = this.session.state.layout.take() {
+                    let root = layout.root.renamed(&|place| made.get(place).cloned());
+                    this.panes.update(cx, |p, cx| p.arrange(&SerializedLayout { root, ..layout }, window, cx));
+                }
                 if let Some((pane, item)) = front.and_then(|t| this.place_of(t.entity_id(), cx)) {
                     this.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx));
                 }
@@ -535,6 +594,7 @@ impl Workspace {
     fn snapshot(&mut self, cx: &mut Context<Self>) -> (Snapshot, Vec<String>) {
         let order: Vec<EntityId> = self.panes.read(cx).items().map(|i| i.view().entity_id()).collect();
         let front = self.active_tab(cx);
+        let mut places = HashMap::new();
         let (mut tabs, mut texts, mut active) = (Vec::new(), Vec::new(), 0);
         for id in order {
             let Some(tab) = self.tabs.iter().find(|t| t.entity_id() == id).cloned() else { continue };
@@ -544,11 +604,16 @@ impl Workspace {
             if front.as_ref() == Some(&tab) {
                 active = tabs.len();
             }
+            places.insert(id.as_u64().to_string(), tabs.len().to_string());
             tabs.push(tab.update(cx, |t, cx| t.remember(&mut texts, cx)));
         }
         if !self.pending.is_empty() {
             active = self.session.state.active;
             tabs.extend(self.pending.iter().cloned());
+        } else {
+            let layout = self.panes.read(cx).serialize(cx);
+            let split = layout.root.pane_count() > 1;
+            self.session.state.layout = split.then(|| SerializedLayout { root: layout.root.renamed(&|id| places.get(id).cloned()), ..layout });
         }
         tabs.extend(self.unread.iter().cloned());
         let used: HashSet<String> = tabs.iter().filter_map(|t| t.unsaved.clone()).collect();
@@ -986,6 +1051,13 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Search, window, cx| this.open_find(Page::Find, window, cx)))
             .on_action(cx.listener(|this, _: &Replace, window, cx| this.open_find(Page::Replace, window, cx)))
             .on_action(cx.listener(|this, _: &keys::FindInFolder, window, cx| this.open_find(Page::Folder, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::SplitRight, window, cx| this.split(SplitDirection::Right, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::SplitDown, window, cx| this.split(SplitDirection::Down, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::JoinPanes, window, cx| this.join_panes(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::ToggleSplit, window, cx| {
+                if this.is_split(cx) { this.join_panes(window, cx) } else { this.split(SplitDirection::Right, window, cx) }
+            }))
+            .on_action(cx.listener(|this, _: &keys::NextPane, window, cx| this.next_pane(window, cx)))
             .on_action(cx.listener(|this, _: &keys::FilterLines, window, cx| this.open_find(Page::Lines, window, cx)))
             .on_action(cx.listener(|this, _: &keys::FindNext, window, cx| this.find_step(Step::Next, window, cx)))
             .on_action(cx.listener(|this, _: &keys::FindPrev, window, cx| this.find_step(Step::Prev, window, cx)))

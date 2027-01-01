@@ -394,6 +394,10 @@ impl FindPanel {
 
     /// A small switch inside the search field.
     fn switch(&self, id: &'static str, face: impl IntoElement, on: bool, tip: &'static str, turn: fn(&mut Options), cx: &mut Context<Self>) -> Stateful<Div> {
+        Self::switch_face(id, face, on, tip, cx).on_click(cx.listener(move |this, _, _, cx| this.change(turn, cx)))
+    }
+
+    fn switch_face(id: &'static str, face: impl IntoElement, on: bool, tip: &'static str, cx: &App) -> Stateful<Div> {
         let p = *Theme::get(cx).palette();
         div()
             .id(id)
@@ -417,7 +421,6 @@ impl FindPanel {
             .tooltip(move |window, cx| tooltip(tip.into(), None, window, cx))
             // the keyboard stays in the field
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(cx.listener(move |this, _, _, cx| this.change(turn, cx)))
     }
 }
 
@@ -483,8 +486,12 @@ impl Render for FindPanel {
                 d.child(self.switch("o-dot", "(?s)", o.dot_newline, "Titik juga cocok dengan baris baru", |o| o.dot_newline ^= true, cx))
             })
             .when(page == Page::Lines, |d| {
-                let flip = self.switch("o-invert", "≠", self.invert, "Baris yang tidak berisi kata ini", |_| (), cx);
-                d.child(flip.on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.invert ^= true)))
+                let flip = Self::switch_face("o-invert", "≠", self.invert, "Baris yang tidak berisi kata ini", cx);
+                d.child(flip.on_click(cx.listener(|this, _, _, cx| {
+                    this.invert ^= true;
+                    this.count_lines(cx);
+                    cx.notify();
+                })))
             });
         let with = self
             .field(&self.with, false, window, cx)

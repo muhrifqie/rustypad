@@ -17,7 +17,9 @@ use crate::notes::{Kind, Status};
 use crate::tab::status_color;
 
 /// In letters.
-const NARROWEST: usize = 6;
+const NARROWEST: usize = 12;
+/// The copy icon beside a column's title.
+const TITLE_ICON: usize = 4;
 const WIDEST: usize = 48;
 const LINE_NUMBER: f32 = 56.;
 
@@ -104,11 +106,13 @@ impl Table {
     fn lay_out(&mut self, cx: &mut Context<Self>) {
         let count = self.rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
         let mut widths = vec![NARROWEST; count + 1];
-        for row in &self.rows {
+        for (n, row) in self.rows.iter().enumerate() {
+            // a letter to spare: a cell as wide as its text may round to less
+            let extra = if n == 0 { TITLE_ICON } else { 1 };
             for (i, cell) in row.cells.iter().enumerate() {
-                widths[i] = widths[i].max(width(cell));
+                widths[i] = widths[i].max(width(cell) + extra);
             }
-            widths[count] = widths[count].max(width(&row.note));
+            widths[count] = widths[count].max(width(&row.note) + 1);
         }
         self.widths = widths.into_iter().map(|w| w.min(WIDEST)).collect();
         let first = usize::from(self.has_titles());

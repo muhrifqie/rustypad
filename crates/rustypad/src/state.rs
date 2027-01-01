@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use inal_panes::SerializedLayout;
 use serde::{Deserialize, Serialize};
 
 use crate::document::{Format, Stamp};
@@ -55,6 +56,8 @@ pub struct State {
     pub window: Option<SavedWindow>,
     pub find: Options,
     pub tabs: Vec<SavedTab>,
+    /// How the window is split, when it is. Its items are places in `tabs`.
+    pub layout: Option<SerializedLayout>,
 }
 
 impl State {
@@ -112,6 +115,7 @@ mod tests {
             active: 1,
             find: Options { filter: "*.txt".into(), ..Default::default() },
             window: Some(SavedWindow { rect: Rect { x: 10., y: 20., w: 800., h: 600. }, maximized: true }),
+            layout: None,
         };
         assert_eq!(State::parse(&toml::to_string_pretty(&s).unwrap()), s);
     }
