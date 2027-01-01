@@ -12,6 +12,13 @@ Editor teks ringan untuk Windows, dengan tampilan keluarga [RustyFiles](https://
 - Tema, aksen, dan latar (Mica, HyperGlass) ikut setelan RustyFiles
 - Tanya dulu sebelum menutup teks yang belum disimpan, atau menimpa berkas yang diubah program lain
 - Ingat berkas yang terbuka dan posisi jendela
+- Tab: sematkan, warnai, kunci, ganti nama, gandakan, buka lagi yang ditutup
+- Panel folder, lompat cepat ke berkas, berkas terakhir
+- Pratinjau Markdown, peta dokumen, mode fokus, jendela selalu di atas
+- Mode sensor: password di layar ditutup, isinya tetap bisa disalin
+- Riwayat salin (hanya di memori) dan teks cepat dengan `{tanggal}`, `{jam}`, `{hari}`, `{salinan}`
+- Simpan otomatis, dan muat ulang saat berkas diubah program lain
+- Ambil semua email, tautan, nomor HP, atau baris dobel ke tab baru
 
 ## Pintasan
 
@@ -20,6 +27,8 @@ Editor teks ringan untuk Windows, dengan tampilan keluarga [RustyFiles](https://
 | Ctrl+N / Ctrl+T | Tab baru |
 | Ctrl+O | Buka (atau seret berkas ke jendela) |
 | Ctrl+S / Ctrl+Shift+S | Simpan / Simpan sebagai |
+| Ctrl+P | Lompat ke tab atau berkas |
+| Ctrl+B | Panel folder |
 | Ctrl+W | Tutup tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Pindah tab |
 | Ctrl+Shift+W | Buka lagi tab yang ditutup |
@@ -27,6 +36,12 @@ Editor teks ringan untuk Windows, dengan tampilan keluarga [RustyFiles](https://
 | Ctrl+F / Ctrl+H | Cari / Ganti |
 | F3 / Shift+F3 | Hasil berikutnya / sebelumnya |
 | Alt+Z | Bungkus baris |
+| Ctrl+Shift+V / Ctrl+Alt+V | Riwayat salin / Teks cepat |
+| F5 | Sisipkan tanggal dan jam |
+| Ctrl+Shift+M / Ctrl+Alt+M | Pratinjau Markdown / Peta dokumen |
+| Ctrl+Alt+X / Ctrl+Alt+L | Mode sensor / Kunci tab |
+| F11 / Ctrl+Alt+T | Mode fokus / Selalu di atas |
+| Ctrl+Alt+I | Statistik teks |
 | Ctrl++ / Ctrl+- / Ctrl+0 | Ukuran huruf |
 
 ## Build

@@ -35,6 +35,13 @@ tools! {
     RemoveEmpty "Hapus baris kosong",
     TrimTrailing "Hapus spasi di akhir baris",
     ReverseLines "Balik urutan baris",
+    ShuffleLines "Acak urutan baris",
+    TrimBoth "Hapus spasi di awal dan akhir baris",
+    NumberLines "Beri nomor tiap baris",
+    FirstColumn "Sisakan kolom pertama",
+    ColonToPipe "Pemisah : jadi |",
+    PipeToTab "Pemisah | jadi kolom Excel",
+    TabToPipe "Kolom Excel jadi pemisah |",
     Upper "HURUF BESAR",
     Lower "huruf kecil",
     Title "Huruf Besar Tiap Kata",
@@ -72,6 +79,25 @@ pub fn run(tool: Tool, text: &str, selection: Range<usize>) -> Result<Option<Edi
             lines.iter_mut().for_each(|line| *line = line.trim_end_matches(BLANK));
         }),
         Tool::ReverseLines => each_lines(text, selection, |lines| lines.reverse()),
+        Tool::ShuffleLines => each_lines(text, selection, shuffle),
+        Tool::TrimBoth => each_lines(text, selection, |lines| lines.iter_mut().for_each(|line| *line = line.trim_matches(BLANK))),
+        Tool::NumberLines => {
+            let mut n = 0;
+            rewrite_lines(text, selection, |line| {
+                n += 1;
+                format!("{n}. {line}")
+            })
+        }
+        Tool::FirstColumn => each_lines(text, selection, |lines| {
+            lines.iter_mut().for_each(|line| *line = separator(line).map_or(*line, |i| line[..i].trim_end_matches(BLANK)));
+        }),
+        // (only on lines about an account: a time or a link has colons too)
+        Tool::ColonToPipe => rewrite_lines(text, selection, |line| match line.find(':') {
+            Some(i) if line[..i].contains('@') => line.replace(':', "|"),
+            _ => line.to_owned(),
+        }),
+        Tool::PipeToTab => rewrite_lines(text, selection, |line| line.split('|').map(|cell| cell.trim_matches(BLANK)).collect::<Vec<_>>().join("\t")),
+        Tool::TabToPipe => rewrite_lines(text, selection, |line| line.replace('\t', "|")),
         Tool::Upper => change_case(text, selection, str::to_uppercase)?,
         Tool::Lower => change_case(text, selection, str::to_lowercase)?,
         Tool::Title => change_case(text, selection, title_case)?,
@@ -282,6 +308,32 @@ fn each_lines<'a>(text: &'a str, selection: Range<usize>, change: impl FnOnce(&m
     replace(text, range, new, select)
 }
 
+/// Gives every selected line, or every line when nothing is selected, another text.
+fn rewrite_lines(text: &str, selection: Range<usize>, mut change: impl FnMut(&str) -> String) -> Option<Edit> {
+    let range = if selection.is_empty() { 0..text.len() - usize::from(text.ends_with('\n')) } else { lines_at(text, &selection) };
+    let new = text[range.clone()].split('\n').map(&mut change).collect::<Vec<_>>().join("\n");
+    let select = if selection.is_empty() {
+        let caret = if selection.start > range.end { new.len() + 1 } else { same_place(text, selection.start, &new) };
+        caret..caret
+    } else {
+        range.start..range.start + new.len()
+    };
+    replace(text, range, new, select)
+}
+
+/// Where the first column of an account line ends.
+fn separator(line: &str) -> Option<usize> {
+    line.find(['|', '\t', ';']).or_else(|| line.find(':').filter(|i| line[..*i].contains('@')))
+}
+
+fn shuffle(lines: &mut Vec<&str>) {
+    use std::hash::{BuildHasher as _, RandomState};
+    let random = RandomState::new();
+    for i in (1..lines.len()).rev() {
+        lines.swap(i, (random.hash_one(i) % (i as u64 + 1)) as usize);
+    }
+}
+
 /// The offset in `new` with the line number and column that `caret` has in `text`.
 fn same_place(text: &str, caret: usize, new: &str) -> usize {
     let start = line_start(text, caret);
@@ -294,7 +346,7 @@ fn same_place(text: &str, caret: usize, new: &str) -> usize {
 }
 
 /// Case-insensitive, with digit runs compared by value.
-fn natural_cmp(mut a: &str, mut b: &str) -> Ordering {
+pub fn natural_cmp(mut a: &str, mut b: &str) -> Ordering {
     loop {
         let (Some(x), Some(y)) = (a.chars().next(), b.chars().next()) else {
             return a.len().cmp(&b.len());
@@ -688,6 +740,22 @@ mod tests {
         for (from, to) in cases {
             assert_eq!(go(tool, from), *to, "{tool:?} on {from:?}");
         }
+    }
+
+    #[test]
+    fn columns_of_accounts_change() {
+        let all = |tool, text: &str| super::run(tool, text, 0..0).unwrap().map(|e| format!("{}{}{}", &text[..e.range.start], e.text, &text[e.range.end..]));
+        assert_eq!(all(ColonToPipe, "a@x.id:1:2\njam 10:30\n").unwrap(), "a@x.id|1|2\njam 10:30\n");
+        assert_eq!(all(PipeToTab, "a | b|c").unwrap(), "a\tb\tc");
+        assert_eq!(all(TabToPipe, "a\tb").unwrap(), "a|b");
+        assert_eq!(all(FirstColumn, "a@x.id:1\nb |2\nhalo").unwrap(), "a@x.id\nb\nhalo");
+        assert_eq!(all(NumberLines, "x\ny\n").unwrap(), "1. x\n2. y\n");
+        let mut mixed: Vec<String> = (0..50).map(|i| i.to_string()).collect();
+        let text = mixed.join("\n");
+        let mut shuffled: Vec<String> = all(ShuffleLines, &text).unwrap().split('\n').map(Into::into).collect();
+        mixed.sort();
+        shuffled.sort();
+        assert_eq!(mixed, shuffled);
     }
 
     #[test]

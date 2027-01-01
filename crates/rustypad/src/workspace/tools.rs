@@ -145,6 +145,20 @@ impl Workspace {
             action("Panduan pintasan keyboard", "Bantuan", "f1", Box::new(keys::ShowGuide)),
             action("Pengaturan", "Bantuan", "ctrl-,", Box::new(keys::ShowPrefs)),
             action("Mode tabel", "Tampilan", "ctrl-shift-t", Box::new(keys::ToggleTable)),
+            action("Lompat ke tab atau berkas…", "Berkas", "ctrl-p", Box::new(keys::QuickJump)),
+            action("Panel folder", "Tampilan", "ctrl-b", Box::new(keys::ToggleSidebar)),
+            action("Pratinjau Markdown", "Tampilan", "ctrl-shift-m", Box::new(keys::TogglePreview)),
+            action("Peta dokumen", "Tampilan", "ctrl-alt-m", Box::new(keys::ToggleMinimap)),
+            action("Mode sensor: tutup password", "Tampilan", "ctrl-alt-x", Box::new(keys::ToggleVeil)),
+            action("Mode fokus (layar penuh)", "Tampilan", "f11", Box::new(keys::ToggleFocus)),
+            action("Jendela selalu di atas", "Tampilan", "ctrl-alt-t", Box::new(keys::ToggleOnTop)),
+            action("Kunci / buka kunci tab", "Berkas", "ctrl-alt-l", Box::new(keys::ToggleLock)),
+            action("Gandakan tab", "Berkas", "", Box::new(keys::DuplicateTab)),
+            action("Riwayat salin…", "Edit", "ctrl-shift-v", Box::new(keys::ClipHistory)),
+            action("Teks cepat…", "Edit", "ctrl-alt-v", Box::new(keys::QuickTexts)),
+            action("Simpan pilihan jadi teks cepat…", "Edit", "", Box::new(keys::KeepQuick)),
+            action("Sisipkan tanggal dan jam", "Edit", "f5", Box::new(keys::InsertDate)),
+            action("Statistik teks", "Alat teks", "ctrl-alt-i", Box::new(keys::TextStats)),
             action("Bungkus kata", "Tampilan", "alt-z", Box::new(keys::ToggleWrap)),
             action("Nomor baris", "Tampilan", "", Box::new(keys::ToggleNumbers)),
             action("Tampilkan spasi", "Tampilan", "", Box::new(keys::ToggleSpaces)),
@@ -166,6 +180,15 @@ impl Workspace {
                 }),
             });
         }
+        all.extend(self.extract_entries(cx));
+        all.extend(self.tab_entries(cx));
+        all
+    }
+
+    /// One for each open tab: it brings the tab to the front.
+    pub(super) fn tab_entries(&self, cx: &mut Context<Self>) -> Vec<Entry> {
+        let weak = cx.weak_entity();
+        let mut all = Vec::new();
         for tab in &self.tabs {
             let (weak, id) = (weak.clone(), tab.entity_id());
             let t = tab.read(cx);

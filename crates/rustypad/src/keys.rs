@@ -14,7 +14,9 @@ actions!(
         FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine, TextMenu,
         BlockUp, BlockDown, BlockLeft, BlockRight, BlockHome, BlockEnd, MarkUsed, MarkDead, MarkActive,
         ToggleBookmark, NextBookmark, PrevBookmark, FilterLines, ToggleTable, SplitRight, SplitDown, ToggleSplit, JoinPanes, NextPane, ShowGuide, ShowPrefs,
-        ShowHistory, CompareWith, FindDoubles, Share, TakeAccount
+        ShowHistory, CompareWith, FindDoubles, Share, TakeAccount,
+        QuickJump, ClipHistory, QuickTexts, KeepQuick, ToggleSidebar, ToggleFocus, ToggleOnTop, TogglePreview, ToggleVeil, ToggleLock,
+        ToggleMinimap, InsertDate, TextStats, DuplicateTab
     ]
 );
 
@@ -62,6 +64,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-alt-e", FindDoubles, ctx),
         KeyBinding::new("ctrl-alt-b", Share, ctx),
         KeyBinding::new("ctrl-alt-a", TakeAccount, ctx),
+        KeyBinding::new("ctrl-p", QuickJump, ctx),
+        KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
+        KeyBinding::new("ctrl-shift-v", ClipHistory, ctx),
+        KeyBinding::new("ctrl-alt-v", QuickTexts, ctx),
+        KeyBinding::new("ctrl-shift-m", TogglePreview, ctx),
+        KeyBinding::new("ctrl-alt-m", ToggleMinimap, ctx),
+        KeyBinding::new("ctrl-alt-x", ToggleVeil, ctx),
+        KeyBinding::new("ctrl-alt-l", ToggleLock, ctx),
+        KeyBinding::new("ctrl-alt-t", ToggleOnTop, ctx),
+        KeyBinding::new("ctrl-alt-i", TextStats, ctx),
+        KeyBinding::new("f11", ToggleFocus, ctx),
+        KeyBinding::new("f5", InsertDate, text),
         KeyBinding::new("ctrl-g", GoToLine, text),
         KeyBinding::new("alt-j", SelectNext, text),
         KeyBinding::new("ctrl-1", MarkUsed, text),

@@ -120,7 +120,11 @@ impl Results {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .font(fonts.mono(FontWeight::NORMAL, FontStyle::Normal))
-                        .child(StyledText::new(text.clone()).with_highlights(hit.marks.iter().map(|m| (m.clone(), mark)))),
+                        .child(if crate::tab::veiled(cx) {
+                            StyledText::new(crate::extras::cover(text))
+                        } else {
+                            StyledText::new(text.clone()).with_highlights(hit.marks.iter().map(|m| (m.clone(), mark)))
+                        }),
                 )
             }
         }

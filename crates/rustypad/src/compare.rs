@@ -16,7 +16,7 @@ use similar::DiffOp;
 use crate::float;
 use crate::history;
 use crate::notes::Status;
-use crate::tab::{EditorTab, status_color};
+use crate::tab::{EditorTab, status_color, veiled};
 
 /// Equal lines left around a change when only changes are shown.
 const AROUND: usize = 3;
@@ -280,7 +280,12 @@ impl Compare {
             return div().flex_1().min_w_0().h_full().bg(p.hover).into_any_element();
         };
         let text = self.sides[side].lines.get(line).cloned().unwrap_or_default();
-        let (shown, mark) = part(&text, mark.unwrap_or(0..0));
+        let (shown, mark) = if veiled(cx) {
+            let (shown, _) = part(&crate::extras::cover(&text), 0..0);
+            (shown, 0..0)
+        } else {
+            part(&text, mark.unwrap_or(0..0))
+        };
         let strong = HighlightStyle { background_color: Some(Hsla { a: 0.34, ..color }), ..Default::default() };
         let marks: Vec<_> = (!mark.is_empty()).then_some((mark, strong)).into_iter().collect();
         div()

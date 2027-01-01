@@ -2,6 +2,7 @@
 //! thread.
 
 mod chrome;
+mod extras;
 mod hints;
 mod search;
 mod tools;
@@ -57,6 +58,8 @@ const BIG: usize = 4_000_000;
 pub(crate) enum After {
     Stay,
     CloseTab(PaneId, ItemId),
+    /// Nobody asked: no sound, only a word.
+    Silent,
     Quit,
     /// Go on with the next unsaved file.
     SaveRest,
@@ -117,6 +120,13 @@ pub struct Workspace {
     rename: Option<(Entity<crate::rename::Rename>, Subscription)>,
     hints: hints::Hints,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
+    sidebar: Option<Entity<crate::sidebar::Sidebar>>,
+    previews: Vec<Entity<crate::preview::Preview>>,
+    /// Only the text and its tabs, over the whole screen.
+    pub(crate) focus_mode: bool,
+    on_top: bool,
+    /// The change each unsaved file was last seen at, and whether saving it was tried since.
+    resting: HashMap<EntityId, (u64, bool)>,
     stop_scan: Arc<AtomicBool>,
     save_task: Option<Task<()>>,
     /// How much larger the text of each side is, while the window is split.
@@ -192,6 +202,11 @@ impl Workspace {
             rename: None,
             hints: Default::default(),
             compares: Vec::new(),
+            sidebar: None,
+            previews: Vec::new(),
+            focus_mode: false,
+            on_top: false,
+            resting: HashMap::new(),
             stop_scan: Arc::default(),
             save_task: None,
             zooms: HashMap::new(),
@@ -203,6 +218,10 @@ impl Workspace {
         this.track(first, cx);
         this.sync_backdrop(window, cx);
         this.restore(files, window, cx);
+        if this.session.state.folder_open {
+            this.open_sidebar(window, cx);
+        }
+        this.watch_files(window, cx);
         this
     }
 
@@ -300,6 +319,8 @@ impl Workspace {
                     }
                 }
                 self.compares.retain(|(c, _)| open.contains(&c.entity_id()));
+                self.previews.retain(|p| open.contains(&p.entity_id()));
+                self.resting.retain(|id, _| open.contains(id));
                 self.prefs.take_if(|(p, _)| !open.contains(&p.entity_id()));
                 for closed in self.tabs.iter().filter(|t| !open.contains(&t.entity_id())) {
                     if !closed.read(cx).is_copy() && !closed.read(cx).is_untouched(cx) {
@@ -565,6 +586,9 @@ impl Workspace {
                 };
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.opening -= 1;
+                    if matches!(loaded, None | Some(Ok(_))) {
+                        this.note_recent(&path, cx);
+                    }
                     match loaded {
                         // (it may have been opened meanwhile)
                         Some(Ok(l)) if !this.show_open(&l.path, window, cx) => this.add_loaded(l, window, cx),
@@ -684,7 +708,7 @@ impl Workspace {
 
     fn write(&mut self, tab: Entity<EditorTab>, path: PathBuf, after: After, window: &mut Window, cx: &mut Context<Self>) {
         let name = file_name(&path);
-        let saving = tab.update(cx, |t, cx| t.save_to(path, cx));
+        let saving = tab.update(cx, |t, cx| t.save_to(path.clone(), cx));
         cx.spawn_in(window, async move |this, cx| {
             let done = saving.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -694,11 +718,12 @@ impl Workspace {
                         let body = format!("Ada karakter yang tidak ada di {}.", was.label());
                         this.toast(format!("{name} disimpan sebagai UTF-8"), body, false, cx);
                     }
+                    Ok(SaveNote::Plain) if after == After::Silent => crate::notice::tell("Tersimpan otomatis", cx),
                     Ok(SaveNote::Plain) => crate::notice::say("Tersimpan", crate::sound::Tone::Save, cx),
                 }
-                this.remember_soon(cx);
+                this.note_recent(&path, cx);
                 match after {
-                    After::Stay => {}
+                    After::Stay | After::Silent => {}
                     // not forced: what was typed while it was being written gets its own question
                     After::CloseTab(pane, item) => this.panes.update(cx, |p, cx| p.close_item(pane, item, false, window, cx)),
                     After::Quit => this.save_all_then_quit(window, cx),
@@ -1217,6 +1242,12 @@ impl Render for Workspace {
         let question = self.render_question(cx);
         let accent = p.accent;
         let root = div().id("workspace");
+        let root = self.extra_actions(root, cx);
+        let calm = self.focus_mode;
+        if let Some(side) = self.sidebar.clone() {
+            let front = self.active_tab(cx).and_then(|t| t.read(cx).path().map(Path::to_path_buf));
+            side.update(cx, |s, cx| s.set_front(front, cx));
+        }
         self.tool_actions(root, cx)
             // no shortcuts behind a question
             .key_context(if self.question.is_some() { "Question" } else { keys::CONTEXT })
@@ -1293,16 +1324,25 @@ impl Render for Workspace {
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(Hsla { a: 0.08, ..accent }))
             .on_drop(cx.listener(|this, d: &ExternalPaths, window, cx| {
                 if this.question.is_none() {
-                    this.open_paths(d.paths().to_vec(), window, cx);
+                    let (dirs, files): (Vec<_>, Vec<_>) = d.paths().iter().cloned().partition(|p| p.is_dir());
+                    if let Some(dir) = dirs.into_iter().next() {
+                        this.show_folder(dir, window, cx);
+                    }
+                    this.open_paths(files, window, cx);
                 }
             }))
             .child(self.scroller.layer())
-            .child(title_bar)
-            .child(toolbar)
-            .child(div().flex_1().min_h_0().child(self.panes.clone()))
+            .when(!calm, |d| d.child(title_bar).child(toolbar))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .children(self.sidebar.clone().filter(|_| !calm))
+                    .child(div().flex_1().min_w_0().h_full().child(self.panes.clone())),
+            )
             .children(self.results.as_ref().map(|(r, _)| r.clone()))
-            .children(hints)
-            .child(status_bar)
+            .when(!calm, |d| d.children(hints).child(status_bar))
             .when(self.find_open, |d| d.child(self.find.clone()))
             .children(self.fonts.as_ref().map(|(f, _)| f.clone()))
             .children(self.rename.as_ref().map(|(r, _)| r.clone()))

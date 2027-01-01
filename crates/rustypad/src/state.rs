@@ -51,6 +51,9 @@ pub struct SavedTab {
     pub pinned: bool,
     /// The name the user gave the tab.
     pub name: Option<String>,
+    /// Its colour, as a place in `tab::COLORS`.
+    pub color: Option<usize>,
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -58,6 +61,11 @@ pub struct SavedTab {
 pub struct State {
     /// The tab in front, as its place in `tabs`.
     pub active: usize,
+    /// The files opened last, newest first.
+    pub recent: Vec<PathBuf>,
+    /// The folder in the panel at the left, and whether that is open.
+    pub folder: Option<PathBuf>,
+    pub folder_open: bool,
     pub window: Option<SavedWindow>,
     pub find: Options,
     pub tabs: Vec<SavedTab>,
@@ -107,6 +115,9 @@ mod tests {
     #[test]
     fn round_trip() {
         let s = State {
+            recent: vec![r"D:\a\b.txt".into()],
+            folder: Some(r"D:\a".into()),
+            folder_open: true,
             tabs: vec![
                 SavedTab {
                     path: Some(r"D:\a b\catatan.txt".into()),

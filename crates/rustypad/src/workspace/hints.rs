@@ -69,6 +69,10 @@ impl Workspace {
         let text = state.text();
         let selection = state.selected_range();
         let mut all = Vec::new();
+        // (a hint shows what it would copy)
+        if crate::tab::veiled(cx) {
+            return all;
+        }
         if (1..LONGEST_SUM).contains(&selection.len())
             && let Some((count, total)) = smart::sum(&text.slice(selection.clone()).to_string())
         {

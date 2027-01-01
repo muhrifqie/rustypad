@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::input::{
-    Copy, Cut, Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecoration, OverviewRulerDecorationCollection, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _,
+    self, Copy, Cut, Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecoration, OverviewRulerDecorationCollection, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _,
     Backspace, Delete, InputEditsEvent, LineDecoration, LineDecorationProvider, MoveEnd, MoveHome, MoveLeft, MoveRight, MoveToNextWord, MoveToPreviousWord, Paste, Redo, TabSize, Undo, TextDecoration, TextDecorationCollection,
 };
 use gpui_kit::*;
@@ -27,10 +27,37 @@ use crate::keys;
 use crate::language;
 use crate::lines::LineFilter;
 use crate::notes::{self, Counts, Kind, Note, Status};
+use crate::minimap::minimap;
 use crate::pairs;
 use crate::state::SavedTab;
 use crate::table::{Table, TableEvent};
 use crate::text_tools::{self, Edit, Tool};
+
+/// What a tab can be coloured in: the names, and the colours on dark and on light.
+pub const COLORS: [(&str, u32, u32); 8] = [
+    ("Merah", 0xf2777a, 0xd1242f),
+    ("Oranye", 0xf5a35c, 0xbc4c00),
+    ("Kuning", 0xe8c547, 0x9a6700),
+    ("Hijau", 0x7ec98f, 0x1a7f37),
+    ("Toska", 0x5cc8c0, 0x0f7b74),
+    ("Biru", 0x6cb0f5, 0x0969da),
+    ("Ungu", 0xb794f6, 0x8250df),
+    ("Merah muda", 0xf291c0, 0xbf3989),
+];
+
+pub fn tab_color(i: usize, dark: bool) -> Option<Hsla> {
+    COLORS.get(i).map(|(_, on_dark, on_light)| rgb(if dark { *on_dark } else { *on_light }).into())
+}
+
+/// Secrets are covered in every text, for when others look at the screen.
+#[derive(Default)]
+pub struct Veil(pub bool);
+
+impl Global for Veil {}
+
+pub fn veiled(cx: &App) -> bool {
+    cx.try_global::<Veil>().is_some_and(|v| v.0)
+}
 
 /// More matches than this are counted but not coloured.
 const MARKS_MAX: usize = 20_000;
@@ -72,6 +99,7 @@ pub struct EditorTab {
     search: TabSearch,
     /// The comments in text that has no highlighter.
     notes: TextDecorationCollection,
+    veil: TextDecorationCollection,
     notes_task: Option<Task<()>>,
     counts: Counts,
     /// The selected words elsewhere, and the caret's brackets. `pointed`: what they were found for.
@@ -81,6 +109,12 @@ pub struct EditorTab {
     bookmarks: Bookmarks,
     /// Kept at the left end of the tab bar.
     pub pinned: bool,
+    /// Its place in `COLORS`.
+    pub color: Option<usize>,
+    /// Nothing may change the text.
+    locked: bool,
+    /// The button is down on the small picture of the text.
+    map_held: Rc<std::cell::Cell<bool>>,
     /// Shown in place of the file's name.
     name: Option<SharedString>,
     table: Option<(Entity<Table>, Subscription)>,
@@ -158,6 +192,8 @@ impl EditorTab {
         self.place_caret(saved.caret, cx);
         self.pinned = saved.pinned;
         self.name = saved.name.clone().map(Into::into);
+        self.color = saved.color;
+        self.set_locked(saved.locked, cx);
         if let Some((language, _)) = language::ALL.iter().find(|(l, _)| saved.language.as_deref() == Some(*l)) {
             self.set_language(language, cx);
         }
@@ -208,6 +244,7 @@ impl EditorTab {
         let caret = cx.new(|cx| Caret::new(state.clone(), window, cx));
         let marks = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         let notes = state.update(cx, |s, cx| s.create_decorations_collection(Vec::new(), cx));
+        let veil = state.update(cx, |s, cx| s.create_decorations_collection(Vec::new(), cx));
         let same = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         let brackets = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         state.update(cx, |s, cx| s.create_line_decorations_collection(Rc::new(bookmarks.clone()), cx));
@@ -242,6 +279,14 @@ impl EditorTab {
                 this.mark_notes(cx);
                 cx.notify();
             }),
+            cx.observe_global::<Veil>(|this, cx| {
+                // (a table shows every cell)
+                if veiled(cx) {
+                    this.table = None;
+                }
+                this.draw_veil(cx);
+                cx.notify();
+            }),
         ];
         let saved = state.read(cx).text().clone();
         let mut this = Self {
@@ -265,6 +310,7 @@ impl EditorTab {
             backed_up: None,
             search: TabSearch { query: None, hits: Vec::new(), at: None, marks, here: None, here_mark, ruler, shown: false, then: None, task: None },
             notes,
+            veil,
             notes_task: None,
             counts: Counts::default(),
             same,
@@ -272,6 +318,9 @@ impl EditorTab {
             pointed: None,
             bookmarks,
             pinned: false,
+            color: None,
+            locked: false,
+            map_held: Rc::default(),
             name: None,
             table: None,
             _subs: subs,
@@ -323,7 +372,7 @@ impl EditorTab {
 
     /// A new tab nobody has used: opening a file takes its place.
     pub fn is_untouched(&self, cx: &App) -> bool {
-        self.path.is_none() && self.state.read(cx).text().len() == 0 && self.twin(cx).is_none() && !self.pinned && self.name.is_none()
+        self.path.is_none() && self.state.read(cx).text().len() == 0 && self.twin(cx).is_none() && !self.pinned && self.name.is_none() && self.color.is_none()
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -469,6 +518,7 @@ impl EditorTab {
     fn share(&mut self, cx: &mut Context<Self>) {
         let Some(twin) = self.twin(cx) else { return };
         let (path, picked, format, saved_format, stamp, saved) = (self.path.clone(), self.picked, self.format, self.saved_format, self.stamp, self.saved.clone());
+        let locked = self.locked;
         twin.update(cx, |t, cx| {
             let was = t.language();
             (t.path, t.picked, t.format, t.saved_format, t.stamp, t.saved) = (path, picked, format, saved_format, stamp, saved);
@@ -477,9 +527,87 @@ impl EditorTab {
                 t.state.update(cx, |s, cx| s.set_highlighter(now, cx));
                 t.mark_notes(cx);
             }
+            if t.locked != locked {
+                t.locked = locked;
+                t.state.update(cx, |s, cx| s.set_readonly(locked, cx));
+            }
             t.refresh_dirty(cx);
             cx.notify();
         });
+    }
+
+    // ---- locked, and followed on disk ------------------------------------------------------------------------------
+
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        if self.locked != locked {
+            self.locked = locked;
+            self.state.update(cx, |s, cx| s.set_readonly(locked, cx));
+            self.share(cx);
+            cx.notify();
+        }
+    }
+
+    /// Says so when the text is locked.
+    fn refuses(&self, cx: &mut App) -> bool {
+        if self.locked {
+            notice::say("Tab ini dikunci. Ctrl+Alt+L membukanya", Tone::Error, cx);
+        }
+        self.locked
+    }
+
+    /// The file as another program left it, in the place of the text. A caret at the end stays at the end, as in a log.
+    pub fn reload(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dirty {
+            return;
+        }
+        let new = Rope::from(loaded.decoded.text.as_str());
+        (self.saved, self.stamp) = (new.clone(), loaded.stamp);
+        (self.format, self.saved_format) = (loaded.decoded.format, loaded.decoded.format);
+        let at_end = { let s = self.state.read(cx); s.cursor() == s.text().len() && s.text().len() > 0 };
+        self.take_text(&new, window, cx);
+        if at_end {
+            let end = self.state.read(cx).text().offset_to_position(new.len());
+            self.state.update(cx, |s, cx| s.set_cursor_position(end, window, cx));
+        }
+        self.share(cx);
+        if let Some(twin) = self.twin(cx) {
+            twin.update(cx, |t, cx| t.take_text(&new, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Puts `text` at the caret, over what is selected.
+    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let range = self.state.read(cx).selected_range();
+        let end = range.start + text.len();
+        self.apply(Edit { range, text: text.to_string(), select: end..end }, window, cx);
+    }
+
+    /// The selected text, or all of it.
+    pub fn chosen(&self, cx: &App) -> String {
+        let s = self.state.read(cx);
+        match s.selected_range() {
+            r if r.is_empty() => s.text().to_string(),
+            r => s.text().slice(r).to_string(),
+        }
+    }
+
+    fn draw_veil(&mut self, cx: &mut Context<Self>) {
+        let marks = if veiled(cx) {
+            let p = *Theme::get(cx).palette();
+            // (one solid colour: seen through, the letters would still be there)
+            let ink = Hsla { a: 1., ..if p.dark { hsla(0., 0., 0.36, 1.) } else { hsla(0., 0., 0.72, 1.) } };
+            let text = self.state.read(cx).text().to_string();
+            let cover = HighlightStyle { color: Some(ink), background_color: Some(ink), ..Default::default() };
+            crate::extras::secrets(&text, usize::MAX).into_iter().map(|r| TextDecoration::new(r, cover)).collect()
+        } else {
+            Vec::new()
+        };
+        self.veil.set(marks, cx);
     }
 
     /// The first of the two knows every step, in the order it was made: it does the undoing for both.
@@ -585,6 +713,8 @@ impl EditorTab {
             zoom: self.zoom,
             pinned: self.pinned,
             name: self.name.as_ref().map(ToString::to_string),
+            color: self.color,
+            locked: self.locked,
         }
     }
 
@@ -631,6 +761,9 @@ impl EditorTab {
     // ---- text commands ---------------------------------------------------------------------------------------------
 
     fn apply(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses(cx) {
+            return;
+        }
         self.state.update(cx, |s, cx| {
             s.set_selected_range(edit.range, cx);
             s.replace(edit.text, window, cx);
@@ -714,6 +847,9 @@ impl EditorTab {
 
     fn mark_notes(&mut self, cx: &mut Context<Self>) {
         self.notes_task = None;
+        if veiled(cx) {
+            self.draw_veil(cx);
+        }
         let Some(sign) = self.note_sign() else {
             self.counts = Counts::default();
             return self.notes.set(Vec::new(), cx);
@@ -950,6 +1086,9 @@ impl EditorTab {
     }
 
     pub fn toggle_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.table.is_none() && veiled(cx) {
+            return notice::say("Matikan mode sensor dulu: tabel menampilkan semua sel", Tone::Error, cx);
+        }
         if self.table.take().is_none() {
             let (text, sign) = self.lines_source(cx);
             let row = self.caret_row(cx);
@@ -1226,6 +1365,9 @@ impl EditorTab {
 
     /// Replaces the selected match and goes on to the next; with no match selected it only goes to one.
     pub fn replace_one(&mut self, with: &Replacement, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuses(cx) {
+            return;
+        }
         let Some(query) = self.search.query.clone() else { return };
         let (text, selection) = {
             let s = self.state.read(cx);
@@ -1239,6 +1381,9 @@ impl EditorTab {
 
     /// One undo takes it all back. Gives the number of replacements.
     pub fn replace_all(&mut self, query: &Query, with: &Replacement, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        if self.refuses(cx) {
+            return 0;
+        }
         let (text, caret) = {
             let s = self.state.read(cx);
             (s.text().to_string(), s.cursor())
@@ -1332,9 +1477,27 @@ impl Render for EditorTab {
                 })
             };
         }
+        // (the editor itself only holds back typed letters)
+        macro_rules! guard {
+            ($d:expr, $($action:ident),*) => {
+                $d$(.capture_action(cx.listener(|this, _: &input::$action, _, cx| {
+                    if this.refuses(cx) {
+                        cx.stop_propagation();
+                    }
+                })))*
+            };
+        }
+        let map = Settings::get(cx).minimap.then(|| minimap(self.state.clone(), self.bookmarks.0.borrow().clone(), self.map_held.clone()));
         let gutter = GutterStyle::default().with_gap(px(14.)).with_line_number_color(p.text_tertiary).with_active_line_number_color(p.accent);
-        div()
+        let root = guard!(
+            div(), Backspace, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToPreviousWordStart, DeleteToNextWordEnd, Enter, Indent, Outdent,
+            IndentInline, OutdentInline, Undo, Redo
+        );
+        root
             .capture_action(cx.listener(|this, _: &Cut, window, cx| {
+                if this.refuses(cx) {
+                    return cx.stop_propagation();
+                }
                 let block = this.copy_block(true, window, cx);
                 if block {
                     cx.stop_propagation();
@@ -1353,6 +1516,9 @@ impl Render for EditorTab {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                if this.refuses(cx) {
+                    return cx.stop_propagation();
+                }
                 let new = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                 notice::clipboard("Ditempel", Tone::Paste, cx);
                 if this.write_block(&new.replace("\r\n", "\n"), window, cx) {
@@ -1386,13 +1552,14 @@ impl Render for EditorTab {
             .on_action(cx.listener(|this, _: &keys::BlockEnd, _, cx| this.block_to_end(cx)))
             .size_full()
             .flex()
-            .flex_col()
             .bg(theme.terminal_background())
             .child(
-                div().relative().flex_1().min_h_0().child(
+                div().relative().flex_1().min_w_0().h_full().child(
                     Editor::new(&self.state)
                         .appearance(false)
                         .bordered(false)
+                        // (it tells the state with every frame)
+                        .readonly(self.locked)
                         .h(relative(1.))
                         .gutter_style(gutter)
                         .font(fonts.mono(FontWeight::NORMAL, FontStyle::Normal))
@@ -1406,6 +1573,7 @@ impl Render for EditorTab {
                 )
                 .child(self.caret.clone()),
             )
+            .children(map)
     }
 }
 
@@ -1421,8 +1589,12 @@ impl PaneItem for TabItem {
         self.0.read(cx).title()
     }
 
-    fn icon(&self, _: &App) -> Option<SharedString> {
-        Some(IconName::FileText.path())
+    fn icon(&self, cx: &App) -> Option<SharedString> {
+        Some(if self.0.read(cx).is_locked() { IconName::Lock } else { IconName::FileText }.path())
+    }
+
+    fn color(&self, cx: &App) -> Option<Hsla> {
+        tab_color(self.0.read(cx).color?, Theme::get(cx).palette().dark)
     }
 
     fn focus_handle(&self, cx: &App) -> FocusHandle {

@@ -973,3 +973,125 @@ fn a_tab_takes_another_name(cx: &mut TestAppContext) {
     tab.update(cx, |t, cx| t.rename(String::new(), cx));
     assert_eq!(tab.read_with(cx, |t, _| t.title()), "a.txt");
 }
+
+#[gpui::test]
+fn a_locked_tab_keeps_its_text(cx: &mut TestAppContext) {
+    let dir = temp_dir("lock");
+    let (ws, cx) = start(vec![write(&dir.join("a.txt"), b"isi")], cx);
+    cx.simulate_keystrokes("ctrl-alt-l");
+    cx.simulate_input("X");
+    cx.simulate_keystrokes("backspace delete enter tab shift-tab ctrl-backspace ctrl-delete ctrl-z ctrl-d ctrl-shift-k f5 ctrl-alt-l");
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "isi");
+    // opened again it takes what is typed
+    cx.simulate_input("X");
+    assert!(text(&ws, cx).contains('X'));
+}
+
+#[gpui::test]
+fn what_was_copied_before_is_pasted(cx: &mut TestAppContext) {
+    let dir = temp_dir("clips");
+    let (ws, cx) = start(vec![write(&dir.join("a.txt"), b"satu\ndua\n")], cx);
+    cx.simulate_keystrokes("ctrl-home ctrl-c down ctrl-c ctrl-end");
+    cx.run_until_parked();
+    // the newest stands first, the one before it second
+    cx.simulate_keystrokes("ctrl-shift-v down enter");
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx).trim_end(), "satu\ndua\nsatu");
+}
+
+#[gpui::test]
+fn a_changed_file_is_read_again_and_a_changed_text_saved(cx: &mut TestAppContext) {
+    let dir = temp_dir("watch");
+    let file = write(&dir.join("a.txt"), b"lama");
+    let (ws, cx) = start(vec![file.clone()], cx);
+    let wait = |cx: &mut VisualTestContext, times: usize| {
+        for _ in 0..times {
+            cx.executor().advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+    };
+    write(&file, b"baru dari luar");
+    wait(cx, 2);
+    assert_eq!(text(&ws, cx), "baru dari luar");
+    assert!(!dirty(&ws, cx));
+    // unsaved text is never replaced
+    cx.simulate_input("X");
+    write(&file, b"lain lagi sekali");
+    wait(cx, 2);
+    assert!(text(&ws, cx).contains('X'));
+    // and only a file nobody else changed saves itself
+    cx.update(|_, cx| inal_ui::Settings::update(cx, |s| s.auto_save = true));
+    wait(cx, 4);
+    assert_eq!(std::fs::read(&file).unwrap(), b"lain lagi sekali");
+    let other = write(&dir.join("b.txt"), b"");
+    ws.update_in(cx, |ws, window, cx| ws.open_paths(vec![other.clone()], window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("tersimpan");
+    wait(cx, 4);
+    assert_eq!(std::fs::read(&other).unwrap(), b"tersimpan");
+    assert!(!dirty(&ws, cx));
+    cx.update(|_, cx| inal_ui::Settings::update(cx, |s| s.auto_save = false));
+}
+
+#[gpui::test]
+fn files_are_jumped_to_and_lists_taken_out(cx: &mut TestAppContext) {
+    let dir = temp_dir("jump");
+    let (a, b) = (write(&dir.join("a.txt"), b"x@y.id|1\nz@y.id|2"), write(&dir.join("zebra.txt"), b"garis"));
+    let (ws, cx) = start(vec![a], cx);
+    ws.update_in(cx, |ws, window, cx| ws.show_folder(dir.clone(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-p");
+    cx.run_until_parked();
+    cx.simulate_input("zebra");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "garis");
+    assert!(ws.read_with(cx, |ws, cx| ws.active_tab(cx).unwrap().read(cx).path() == Some(&b)));
+    cx.simulate_keystrokes("ctrl-shift-tab");
+    ws.update_in(cx, |ws, window, cx| ws.extract(crate::extras::Extract::Emails, window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "x@y.id\nz@y.id");
+    assert_eq!(titles(&ws, cx).last().unwrap(), "Daftar email");
+}
+
+#[gpui::test]
+fn the_preview_opens_beside_and_closes(cx: &mut TestAppContext) {
+    let dir = temp_dir("preview");
+    let (ws, cx) = start(vec![write(&dir.join("a.md"), b"# Judul\n\n- satu")], cx);
+    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, cx| ws.is_split(cx)));
+    // the keyboard stays in the text
+    cx.simulate_input("X");
+    assert!(text(&ws, cx).contains('X'));
+    cx.simulate_keystrokes("ctrl-shift-m");
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |ws, cx| ws.is_split(cx)));
+}
+
+#[gpui::test]
+fn colour_and_lock_outlive_a_restart(cx: &mut TestAppContext) {
+    let dir = temp_dir("colour");
+    let (ws, cx) = start(vec![write(&dir.join("a.txt"), b"isi")], cx);
+    active(&ws, cx).update(cx, |t, cx| {
+        t.color = Some(3);
+        t.set_locked(true, cx);
+    });
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-w");
+    cx.run_until_parked();
+    assert!(active(&ws, cx).read_with(cx, |t, _| t.color == Some(3) && t.is_locked()));
+}
+
+#[gpui::test]
+fn focus_mode_ends_with_escape(cx: &mut TestAppContext) {
+    let (ws, cx) = start(Vec::new(), cx);
+    cx.simulate_keystrokes("f11");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, _| ws.focus_mode));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |ws, _| ws.focus_mode));
+}

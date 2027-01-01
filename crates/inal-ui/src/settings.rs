@@ -59,6 +59,12 @@ pub struct Settings {
     pub sound: f32,
     /// The row under the text that offers what can be done with it.
     pub smart_hints: bool,
+    /// The small picture of the whole text at its right edge.
+    pub minimap: bool,
+    /// A file that is open is saved by itself a little after typing stops.
+    pub auto_save: bool,
+    /// A file another program changed is read again, when nothing unsaved is in the way.
+    pub auto_reload: bool,
     /// The interface's size: 1 is normal, 0 follows `font_size`.
     pub ui_scale: f32,
 }
@@ -96,6 +102,9 @@ impl Default for Settings {
             scroll_speed: 1.0,
             sound: 0.35,
             smart_hints: true,
+            minimap: false,
+            auto_save: false,
+            auto_reload: true,
             ui_scale: 1.0,
         }
     }

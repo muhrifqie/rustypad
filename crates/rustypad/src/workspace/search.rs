@@ -68,6 +68,10 @@ impl Workspace {
 
     pub(crate) fn open_rename(&mut self, tab: Entity<EditorTab>, window: &mut Window, cx: &mut Context<Self>) {
         let panel = cx.new(|cx| Rename::new(tab, window, cx));
+        self.show_rename(panel, window, cx);
+    }
+
+    pub(super) fn show_rename(&mut self, panel: Entity<Rename>, window: &mut Window, cx: &mut Context<Self>) {
         let sub = cx.subscribe_in(&panel, window, |this, _, _: &RenameClosed, window, cx| {
             this.rename = None;
             this.focus_editor(window, cx);
@@ -97,6 +101,8 @@ impl Workspace {
         } else if self.results.is_some() {
             self.results = None;
             cx.notify();
+        } else if self.focus_mode {
+            self.toggle_focus(window, cx);
         }
     }
 

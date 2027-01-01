@@ -513,8 +513,11 @@ impl Prefs {
 
     fn editor_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = Settings::get(cx).clone();
-        let rows: [(&'static str, &'static str, &'static str, bool, fn(&mut Settings)); 6] = [
+        let rows: [(&'static str, &'static str, &'static str, bool, fn(&mut Settings)); 9] = [
             ("hints", "Saran pintar", "Baris tipis di bawah teks: buka link, salin sel, lihat tabel, terakhir diubah", s.smart_hints, |s| s.smart_hints ^= true),
+            ("auto-save", "Simpan otomatis", "Berkas yang sudah punya nama disimpan sendiri beberapa detik setelah berhenti mengetik", s.auto_save, |s| s.auto_save ^= true),
+            ("auto-reload", "Muat ulang otomatis", "Berkas yang diubah program lain dibaca lagi. Kursor di akhir teks ikut turun, cocok untuk log", s.auto_reload, |s| s.auto_reload ^= true),
+            ("minimap", "Peta dokumen", "Gambar kecil seluruh teks di sisi kanan. Klik untuk melompat", s.minimap, |s| s.minimap ^= true),
             ("wrap", "Bungkus kata", "Baris panjang dilipat di tepi jendela", s.word_wrap, |s| s.word_wrap ^= true),
             ("numbers", "Nomor baris", "", s.line_numbers, |s| s.line_numbers ^= true),
             ("spaces", "Tampilkan spasi", "Spasi dan tab digambar sebagai titik dan panah", s.show_spaces, |s| s.show_spaces ^= true),

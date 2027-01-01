@@ -7,7 +7,9 @@ mod block;
 mod caret;
 mod columns;
 mod compare;
+mod clips;
 mod document;
+mod extras;
 mod find;
 mod find_panel;
 mod float;
@@ -25,11 +27,13 @@ mod lines;
 mod menu;
 mod notes;
 mod pairs;
+mod minimap;
 mod motion;
 mod guide;
 mod notice;
 mod palette;
 mod prefs;
+mod preview;
 mod rename;
 mod results;
 mod scroll;
@@ -38,6 +42,7 @@ mod session;
 mod setup;
 mod share;
 mod share_popup;
+mod sidebar;
 mod smart;
 mod sound;
 mod state;
@@ -96,7 +101,7 @@ gpui_kit::assets::icon_assets!(Icons, [
     ALargeSmall, ArrowDown, ArrowUp, ArrowUpDown, Asterisk, Ban, BookOpen, Calendar, CaseSensitive, Check,
     ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, CircleCheck, CircleX, ClipboardPaste,
     Close, Columns2, Command, Copy, Delete, Ellipsis, ExternalLink, Eye, EyeOff, File, FilePlus, FileText,
-    Folder, FolderOpen, FolderSearch, Funnel, Github, GripVertical, Inbox, Info, Inspector, Keyboard, ListOrdered, Loader,
+    Folder, FolderOpen, FolderSearch, Lock, Map, Expand, ClipboardList, Funnel, Github, GripVertical, Inbox, Info, Inspector, Keyboard, ListOrdered, Loader,
     Maximize, Mic, Minimize, Minus, Moon, Palette, PanelBottom, PanelBottomOpen, PanelLeft, PanelLeftClose, Pin,
     PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Pilcrow, Plus, Puzzle, Redo2, RefreshCw,
     Replace, Rows2, Save, SaveAll, Scissors, Search, Settings, SortAscending, SortDescending, Square,

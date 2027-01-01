@@ -19,7 +19,8 @@ use crate::language;
 use crate::menu::{Entries as _, menu_entry};
 use crate::motion::{Enter, enter};
 use crate::notes::{Kind, Status};
-use crate::tab::status_color;
+use crate::extras::Extract;
+use crate::tab::{COLORS, status_color, tab_color, veiled};
 use crate::text_tools::Tool;
 
 const TITLE_LEFT_PAD: f32 = 12.;
@@ -96,6 +97,8 @@ impl Workspace {
         let editor = self.panes.read(cx).active_item().map_or_else(|| self.focus_handle.clone(), |i| i.focus_handle(cx));
         let settings = Settings::get(cx).clone();
         let (backdrop, own_tint, ui_scale) = (settings.backdrop.clone(), settings.tint, settings.ui_scale);
+        let (map, veil, on_top, side) = (settings.minimap, veiled(cx), self.on_top, self.sidebar.is_some());
+        let recent = self.session.state.recent.clone();
         let weak = cx.weak_entity();
         let tabs: Vec<(PaneId, ItemId, SharedString, bool)> = {
             let panes = self.panes.read(cx);
@@ -109,6 +112,10 @@ impl Workspace {
                     (pane, id, format!("{mark}{}", i.title(cx)).into(), active == Some(id))
                 })
                 .collect()
+        };
+        let (color, locked) = match kind {
+            PopupKind::Tab { pane, item, .. } => self.tab_at(pane, item, cx).map_or((None, false), |t| (t.read(cx).color, t.read(cx).is_locked())),
+            _ => (None, tab.as_ref().is_some_and(|t| t.read(cx).is_locked())),
         };
         let pinned = matches!(kind, PopupKind::Tab { pane, item, .. } if self.tab_at(pane, item, cx).is_some_and(|t| t.read(cx).pinned));
         let path = match kind {
@@ -124,6 +131,18 @@ impl Workspace {
                 PopupKind::File => m
                     .entry("Baru", Box::new(keys::NewTab), &editor)
                     .entry("Buka…", Box::new(keys::OpenFile), &editor)
+                    .entry("Lompat ke berkas…", Box::new(keys::QuickJump), &editor)
+                    .when(!recent.is_empty(), |m| {
+                        let weak = weak.clone();
+                        m.submenu("Berkas terakhir", window, cx, move |m, _, _| {
+                            recent.iter().take(12).fold(m.max_w(ui(360.)), |m, path| {
+                                let (weak, path) = (weak.clone(), path.clone());
+                                m.item(PopupMenuItem::new(super::file_name(&path)).on_click(move |_, window, cx| {
+                                    weak.update(cx, |this, cx| this.open_paths(vec![path.clone()], window, cx)).ok();
+                                }))
+                            })
+                        })
+                    })
                     .separator()
                     .entry("Simpan", Box::new(keys::Save), &editor)
                     .entry("Simpan sebagai…", Box::new(keys::SaveAs), &editor)
@@ -145,7 +164,13 @@ impl Workspace {
                     .entry("Potong", Box::new(Cut), &editor)
                     .entry("Salin", Box::new(Copy), &editor)
                     .entry("Tempel", Box::new(Paste), &editor)
+                    .entry("Riwayat salin…", Box::new(keys::ClipHistory), &editor)
                     .separator()
+                    .entry("Teks cepat…", Box::new(keys::QuickTexts), &editor)
+                    .entry("Simpan pilihan jadi teks cepat…", Box::new(keys::KeepQuick), &editor)
+                    .entry("Sisipkan tanggal dan jam", Box::new(keys::InsertDate), &editor)
+                    .separator()
+                    .item(menu_entry("Kunci tab", Box::new(keys::ToggleLock), &editor).checked(locked))
                     .entry("Pilih semua", Box::new(SelectAll), &editor)
                     .entry("Pilih kata yang sama berikutnya", Box::new(keys::SelectNext), &editor)
                     .entry("Pilih semua kata yang sama", Box::new(keys::SelectSame), &editor)
@@ -185,6 +210,13 @@ impl Workspace {
                     .entry("Bagi layar ke kanan", Box::new(keys::SplitRight), &editor)
                     .entry("Bagi layar ke bawah", Box::new(keys::SplitDown), &editor)
                     .when(split, |m| m.entry("Gabungkan layar", Box::new(keys::JoinPanes), &editor).entry("Ke panel sebelah", Box::new(keys::NextPane), &editor))
+                    .separator()
+                    .item(menu_entry("Panel folder", Box::new(keys::ToggleSidebar), &editor).checked(side))
+                    .item(menu_entry("Peta dokumen", Box::new(keys::ToggleMinimap), &editor).checked(map))
+                    .entry("Pratinjau Markdown", Box::new(keys::TogglePreview), &editor)
+                    .item(menu_entry("Mode sensor", Box::new(keys::ToggleVeil), &editor).checked(veil))
+                    .entry("Mode fokus", Box::new(keys::ToggleFocus), &editor)
+                    .item(menu_entry("Selalu di atas", Box::new(keys::ToggleOnTop), &editor).checked(on_top))
                     .separator()
                     .item(menu_entry("Mode tabel", Box::new(keys::ToggleTable), &editor).checked(table))
                     .item(menu_entry("Bungkus kata", Box::new(keys::ToggleWrap), &editor).checked(settings.word_wrap))
@@ -232,9 +264,20 @@ impl Workspace {
                     }),
                 PopupKind::Tools => {
                     let m = m.entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).entry("Panduan pintasan…", Box::new(keys::ShowGuide), &editor).entry("Ambil akun berikutnya", Box::new(keys::TakeAccount), &editor).entry("Cari akun dobel", Box::new(keys::FindDoubles), &editor).separator();
+                    let m = m.entry("Statistik teks", Box::new(keys::TextStats), &editor);
+                    let lists = weak.clone();
+                    let m = m.submenu("Ambil daftar ke tab baru", window, cx, move |m, _, _| {
+                        Extract::ALL.into_iter().fold(m, |m, what| {
+                            let weak = lists.clone();
+                            m.item(PopupMenuItem::new(what.label()).on_click(move |_, window, cx| {
+                                weak.update(cx, |this, cx| this.extract(what, window, cx)).ok();
+                            }))
+                        })
+                    });
+                    let m = m.separator();
                     let m = Tool::ALL.iter().enumerate().fold(m, |m, (i, tool)| {
                         // a line between the groups: lines, order, letters, formats
-                        let m = if matches!(tool, Tool::SortAsc | Tool::Upper | Tool::JsonFormat) { m.separator() } else { m };
+                        let m = if matches!(tool, Tool::SortAsc | Tool::NumberLines | Tool::Upper | Tool::JsonFormat) { m.separator() } else { m };
                         m.entry(tool.label(), Box::new(keys::RunTool(i)), &editor)
                     });
                     m.max_h(ui(860.).min(window.viewport_size().height - ui(80.))).scrollable(true)
@@ -279,8 +322,32 @@ impl Workspace {
                             })
                             .ok();
                         }))
-                        .separator()
                     };
+                    let on_tab = |label: &'static str, f: fn(&mut Workspace, Entity<crate::tab::EditorTab>, &mut Window, &mut Context<Workspace>)| {
+                        let weak = weak.clone();
+                        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                            weak.update(cx, |this, cx| this.tab_at(pane, item, cx).map(|t| f(this, t, window, cx))).ok();
+                        })
+                    };
+                    let dark = Theme::get(cx).palette().dark;
+                    let paint = weak.clone();
+                    let m = m
+                        .submenu("Warna tab", window, cx, move |m, _, _| {
+                            let one = |label: &'static str, to: Option<usize>| {
+                                let weak = paint.clone();
+                                let item_menu = PopupMenuItem::element(move |_, cx| {
+                                    let dot = to.and_then(|i| tab_color(i, dark)).unwrap_or(Theme::get(cx).palette().divider);
+                                    div().flex().items_center().gap(ui(8.)).child(div().size(ui(10.)).flex_none().rounded_full().bg(dot)).child(label)
+                                });
+                                item_menu.checked(color == to).on_click(move |_, _, cx| {
+                                    weak.update(cx, |this, cx| this.paint_tab(pane, item, to, cx)).ok();
+                                })
+                            };
+                            COLORS.iter().enumerate().fold(m.item(one("Tanpa warna", None)), |m, (i, (label, ..))| m.item(one(label, Some(i))))
+                        })
+                        .item(on_tab(if locked { "Buka kunci tab" } else { "Kunci tab" }, |this, tab, _, cx| this.toggle_lock(tab, cx)))
+                        .item(on_tab("Gandakan tab", |this, tab, window, cx| this.duplicate(tab, window, cx)))
+                        .separator();
                     let on_panes = |label: &'static str, f: fn(&mut inal_panes::PaneGroup, PaneId, ItemId, &mut Window, &mut Context<inal_panes::PaneGroup>)| {
                         let weak = weak.clone();
                         PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -291,6 +358,12 @@ impl Workspace {
                         .item(on_panes("Tutup", |p, pane, item, window, cx| p.close_item(pane, item, false, window, cx)))
                         .item(on_panes("Tutup tab lain", |p, pane, item, window, cx| p.close_other_items(pane, item, window, cx)))
                         .item(on_panes("Tutup tab di kanan", |p, pane, item, window, cx| p.close_items_right_of(pane, item, window, cx)))
+                        .item(PopupMenuItem::new("Tutup tab yang sudah tersimpan").on_click({
+                            let weak = weak.clone();
+                            move |_, window, cx| {
+                                weak.update(cx, |this, cx| this.close_saved(pane, window, cx)).ok();
+                            }
+                        }))
                         .separator();
                     let m = [("Pindah ke kanan", SplitDirection::Right), ("Pindah ke bawah", SplitDirection::Down)].into_iter().filter(|_| more).fold(m, |m, (label, dir)| {
                         let weak = weak.clone();
@@ -299,7 +372,13 @@ impl Workspace {
                         }))
                     });
                     match path {
-                        Some(path) => m.separator().item(PopupMenuItem::new("Salin lokasi berkas").on_click(move |_, _, cx| {
+                        Some(path) => m
+                            .separator()
+                            .item(PopupMenuItem::new("Buka foldernya").on_click({
+                                let path = path.clone();
+                                move |_, _, cx| cx.reveal_path(&path)
+                            }))
+                            .item(PopupMenuItem::new("Salin lokasi berkas").on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
                             crate::notice::say("Lokasi berkas disalin", crate::sound::Tone::Copy, cx);
                         })),
@@ -493,6 +572,8 @@ impl Workspace {
             .items_center()
             .overflow_x_scroll()
             .gap(ui(2.))
+            .child(button("side", IconName::PanelLeft, "Panel folder", Some("ctrl-b"), Box::new(keys::ToggleSidebar)).active(self.sidebar.is_some()))
+            .child(line())
             .child(button("new", IconName::FilePlus, "Baru", Some("ctrl-n"), Box::new(keys::NewTab)))
             .child(button("open", IconName::FolderOpen, "Buka", Some("ctrl-o"), Box::new(keys::OpenFile)))
             .child(button("save", IconName::Save, "Simpan", Some("ctrl-s"), Box::new(keys::Save)).disabled(!can_save))
@@ -522,6 +603,10 @@ impl Workspace {
             .child(button("wrap", IconName::TextWrap, "Bungkus kata", Some("alt-z"), Box::new(keys::ToggleWrap)).active(wrap))
             .child(button("spaces", IconName::Pilcrow, "Tampilkan spasi", None, Box::new(keys::ToggleSpaces)).active(spaces))
             .child(button("numbers", IconName::ListOrdered, "Nomor baris", None, Box::new(keys::ToggleNumbers)).active(numbers))
+            .child(button("map", IconName::Map, "Peta dokumen", Some("ctrl-alt-m"), Box::new(keys::ToggleMinimap)).active(Settings::get(cx).minimap))
+            .child(button("preview", IconName::BookOpen, "Pratinjau Markdown", Some("ctrl-shift-m"), Box::new(keys::TogglePreview)).active(!self.previews.is_empty()))
+            .child(button("veil", if veiled(cx) { IconName::EyeOff } else { IconName::Eye }, "Mode sensor", Some("ctrl-alt-x"), Box::new(keys::ToggleVeil)).active(veiled(cx)))
+            .child(button("focus", IconName::Expand, "Mode fokus", Some("f11"), Box::new(keys::ToggleFocus)))
             .child(line())
             .child(button("guide", IconName::Keyboard, "Panduan pintasan", Some("f1"), Box::new(keys::ShowGuide)))
             .child(button("palette", IconName::Command, "Semua perintah", Some("ctrl-shift-p"), Box::new(keys::CommandPalette)))
@@ -579,7 +664,7 @@ impl Workspace {
         let size = format!("{} byte", dots(text.len()));
         let lines = format!("{} baris", dots(text.lines_len()));
         let place = format!("Baris {}, Kolom {}", dots(at.line as usize + 1), dots(at.character as usize + 1));
-        let counts = tab.counts();
+        let (counts, locked) = (tab.counts(), tab.is_locked());
         let (format, font_size) = (tab.format(), tab.font_size(cx));
         let eol = EOLS.iter().find(|(e, _)| *e == format.eol).map_or("", |(_, l)| *l);
 
@@ -625,6 +710,12 @@ impl Workspace {
             crate::motion::fade(("notice", turn), words, cx)
         });
         bar.child(dropping("status-language", PopupKind::StatusLanguage, kind, cx))
+            .when(veiled(cx), |d| {
+                d.child(line()).child(button("status-veil").text_color(p.accent).child("Sensor aktif").on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ToggleVeil), cx)))
+            })
+            .when(locked, |d| {
+                d.child(line()).child(button("status-lock").text_color(p.accent).child("Terkunci").on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ToggleLock), cx)))
+            })
             .when(self.backup_failed, |d| d.child(line()).child(cell().text_color(p.danger).child("Cadangan otomatis gagal")))
             .child(line())
             .child(cell().child(size))

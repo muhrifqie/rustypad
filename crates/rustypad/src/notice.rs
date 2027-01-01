@@ -21,6 +21,11 @@ impl Global for Notice {}
 
 pub fn say(text: impl Into<SharedString>, tone: Tone, cx: &mut App) {
     sound::play(tone, Settings::get(cx).sound, cx);
+    tell(text, cx);
+}
+
+/// The words without a sound, for what nobody asked for.
+pub fn tell(text: impl Into<SharedString>, cx: &mut App) {
     let hide = cx.spawn(async move |cx| {
         cx.background_executor().timer(SHOWN).await;
         cx.update(|cx| cx.default_global::<Notice>().text = None);
@@ -35,6 +40,9 @@ pub fn say(text: impl Into<SharedString>, tone: Tone, cx: &mut App) {
 pub fn clipboard(done: &'static str, tone: Tone, cx: &mut App) {
     cx.defer(move |cx| {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| !t.is_empty()) else { return };
+        if !matches!(tone, Tone::Paste) {
+            crate::clips::keep(&text, cx);
+        }
         say(format!("{done} {}", amount(&text)), tone, cx);
     });
 }

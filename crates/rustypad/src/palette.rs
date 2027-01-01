@@ -73,6 +73,16 @@ impl Palette {
         Self { entries, found, selected: 0, page: 1, pointer: None, input, scroll: UniformListScrollHandle::new(), _subs: subs }
     }
 
+    /// More to choose from, after what is there; the row that is chosen stays.
+    pub fn extend(&mut self, new: Vec<Entry>, cx: &mut Context<Self>) {
+        let chosen = self.found.get(self.selected).map(|(i, _)| *i);
+        self.entries.extend(new);
+        self.search(cx);
+        if let Some(row) = chosen.and_then(|c| self.found.iter().position(|(i, _)| *i == c)) {
+            self.select(row, cx);
+        }
+    }
+
     fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value();
         let mut found: Vec<_> = self.entries.iter().enumerate().filter_map(|(i, e)| score(&query, &e.label).map(|(s, r)| (s, i, r))).collect();
