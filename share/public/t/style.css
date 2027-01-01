@@ -224,7 +224,7 @@ button:disabled { opacity: .45; cursor: default; }
   main > section, .wide { width: calc(100% - 28px); }
   .nav .wide { height: 56px; }
   .nav nav > * { padding: 7px 8px; }
-  .nav nav > :nth-child(2) { display: none; }
+  .nav nav > button { display: none; }
   .band { height: 300px; }
   .top { flex-direction: column; align-items: stretch; gap: 20px; padding: 34px 0 18px; }
   .acts { display: grid; grid-template-columns: auto 1fr; }
@@ -256,7 +256,8 @@ button:disabled { opacity: .45; cursor: default; }
   .rows thead tr { display: flex; gap: 6px; padding: 8px 12px; width: max-content; }
   .rows thead th { position: static; border: 1px solid var(--line); border-radius: 7px; background: none; }
   .rows thead button { min-height: 36px; padding: 0 12px; gap: 8px; }
-  .rows thead .no { width: auto; }
+  .rows thead .no { width: auto; flex: none; }
+  .rows thead .tick { width: auto; padding: 0 12px; white-space: nowrap; }
   .rows thead .tick::after { content: "Pilih semua"; }
   .rows tbody { padding: 12px; }
   .rows tbody tr { display: grid; grid-template-columns: 44px 1fr; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--window); overflow: hidden; }
