@@ -9,15 +9,17 @@ pub const MAX_BYTES: usize = 1_400_000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Life {
+    /// 0 is without an end, until the link is revoked.
     pub seconds: u32,
     pub once: bool,
 }
 
-pub const LIVES: [(Life, &str); 4] = [
-    (Life { seconds: 7 * 86_400, once: true }, "Sekali buka"),
+pub const LIVES: [(Life, &str); 5] = [
+    (Life { seconds: 0, once: true }, "Sekali buka"),
     (Life { seconds: 3_600, once: false }, "1 jam"),
     (Life { seconds: 86_400, once: false }, "1 hari"),
     (Life { seconds: 7 * 86_400, once: false }, "7 hari"),
+    (Life { seconds: 0, once: false }, "Tanpa batas"),
 ];
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -26,6 +28,7 @@ pub struct Link {
     pub url: String,
     pub name: String,
     pub lines: usize,
+    /// 0 is never.
     pub expires: u64,
     pub once: bool,
     pub password: bool,
@@ -77,8 +80,6 @@ mod real {
     use std::io;
     use std::time::Duration;
 
-    use base64::Engine as _;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use ring::aead::{AES_128_GCM, AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
     use ring::pbkdf2;
     use ring::rand::{SecureRandom as _, SystemRandom};
@@ -89,6 +90,36 @@ mod real {
 
     /// The page that opens the link derives the key the same way.
     const ROUNDS: std::num::NonZeroU32 = std::num::NonZeroU32::new(600_000).unwrap();
+
+    const CODE_ROUNDS: std::num::NonZeroU32 = std::num::NonZeroU32::new(200_000).unwrap();
+    /// Without the letters that look alike: 0 O I l.
+    const CODE: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    const ID: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+    /// The ten letters of a link, 58 random bits.
+    fn new_code() -> Result<String, String> {
+        let random = SystemRandom::new();
+        let mut code = String::new();
+        while code.len() < 10 {
+            let mut byte = [0];
+            random.fill(&mut byte).map_err(|_| "Penguncian gagal".to_string())?;
+            // 232 is 4 * 58: above it some letters would come up more often
+            if byte[0] < 232 {
+                code.push(CODE[byte[0] as usize % 58] as char);
+            }
+        }
+        Ok(code)
+    }
+
+    /// The note's name at the service and its key. Neither leads back to the code.
+    fn read_code(code: &str) -> (String, [u8; 16]) {
+        let mut bytes = [0; 28];
+        pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, CODE_ROUNDS, b"rustypad", code.as_bytes(), &mut bytes);
+        let id = bytes[..12].iter().map(|b| ID[*b as usize % 62] as char).collect();
+        let mut secret = [0; 16];
+        secret.copy_from_slice(&bytes[12..]);
+        (id, secret)
+    }
 
     #[derive(Clone, Copy)]
     enum Way {
@@ -132,7 +163,7 @@ mod real {
             let _ = std::fs::remove_file(handed_over());
         }
         let now = crate::history::now();
-        book.links.retain(|l| l.expires > now);
+        book.links.retain(|l| l.expires == 0 || l.expires > now);
         Ok(book)
     }
 
@@ -146,27 +177,24 @@ mod real {
             .map_err(|e| format!("Daftar tautan gagal disimpan: {e}"))
     }
 
-    /// The encrypted text and the key for the link.
-    fn seal(parcel: &Parcel) -> Result<(Vec<u8>, String), String> {
+    fn seal(parcel: &Parcel, secret: &[u8; 16]) -> Result<Vec<u8>, String> {
         let broken = |_| "Penguncian gagal".to_string();
         let mut data = serde_json::to_vec(&serde_json::json!({ "name": parcel.name, "text": parcel.text })).map_err(|e| e.to_string())?;
         if data.len() > MAX_BYTES {
             return Err("Teksnya terlalu besar. Batasnya sekitar 1,4 MB, coba bagikan sebagian baris saja.".into());
         }
-        let random = SystemRandom::new();
-        let (mut secret, mut iv) = ([0; 16], [0; 12]);
-        random.fill(&mut secret).map_err(broken)?;
-        random.fill(&mut iv).map_err(broken)?;
+        let mut iv = [0; 12];
+        SystemRandom::new().fill(&mut iv).map_err(broken)?;
         let key = if parcel.password.is_empty() {
-            UnboundKey::new(&AES_128_GCM, &secret)
+            UnboundKey::new(&AES_128_GCM, secret)
         } else {
             let mut key = [0; 32];
-            pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, ROUNDS, &secret, parcel.password.as_bytes(), &mut key);
+            pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, ROUNDS, secret, parcel.password.as_bytes(), &mut key);
             UnboundKey::new(&AES_256_GCM, &key)
         };
         LessSafeKey::new(key.map_err(broken)?).seal_in_place_append_tag(Nonce::assume_unique_for_key(iv), Aad::empty(), &mut data).map_err(broken)?;
         data.splice(0..0, iv);
-        Ok((data, URL_SAFE_NO_PAD.encode(secret)))
+        Ok(data)
     }
 
     fn agent() -> ureq::Agent {
@@ -190,9 +218,11 @@ mod real {
     }
 
     pub fn make(address: &str, token: &str, parcel: &Parcel) -> Result<Link, String> {
-        let (data, secret) = seal(parcel)?;
+        let code = new_code()?;
+        let (id, secret) = read_code(&code);
+        let data = seal(parcel, &secret)?;
         let (once, password) = (parcel.life.once, !parcel.password.is_empty());
-        let url = format!("{address}/api/notes?seconds={}&once={}&password={}", parcel.life.seconds, once as u8, password as u8);
+        let url = format!("{address}/api/notes?id={id}&seconds={}&once={}&password={}", parcel.life.seconds, once as u8, password as u8);
         let mut answer = agent()
             .post(&url)
             .header("Authorization", &format!("Bearer {token}"))
@@ -202,7 +232,7 @@ mod real {
         let text = answer.body_mut().read_to_string().map_err(say)?;
         let made: Made = serde_json::from_str(&text).map_err(|_| "Jawaban layanan tidak dikenali".to_string())?;
         Ok(Link {
-            url: format!("{address}/{}#{secret}", made.id),
+            url: format!("{address}#{code}"),
             id: made.id,
             name: parcel.name.clone(),
             lines: parcel.text.lines().count(),

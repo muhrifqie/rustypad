@@ -62,7 +62,7 @@ impl SharePage {
             scroll: ScrollHandle::new(),
             part: goods.part.is_some(),
             goods,
-            life: 2,
+            life: LIVES.len() - 1,
             password,
             book: Book::default(),
             busy: None,
@@ -252,7 +252,7 @@ impl SharePage {
         card(p)
             .child(line(p, "Isi", self.goods.name.clone(), self.choices("what", what, self.part as usize, |this, i| this.part = i == 1, cx)))
             .child(rule(p))
-            .child(line(p, "Masa berlaku", "Sekali buka: hangus begitu dibaca", self.choices("life", lives, self.life, |this, i| this.life = i, cx)))
+            .child(line(p, "Masa berlaku", "Sekali buka: hangus begitu dibaca. Tanpa batas: sampai dicabut", self.choices("life", lives, self.life, |this, i| this.life = i, cx)))
             .child(rule(p))
             .child(line(p, "Kata sandi", "Kirim terpisah dari tautannya", field))
             .child(rule(p))
@@ -266,9 +266,12 @@ impl SharePage {
 
     fn render_link(&self, i: usize, link: &Link, p: &Palette, cx: &mut Context<Self>) -> Div {
         let sure = self.sure.as_ref().is_some_and(|(was, _)| *was == link.id);
-        let until = history::when(link.expires, history::now(), history::offset());
+        let until = match link.expires {
+            0 => "sampai dicabut".into(),
+            at => format!("sampai {}", history::when(at, history::now(), history::offset())),
+        };
         let mut about = vec![format!("{} baris", link.lines)];
-        about.push(if link.used { "sudah dibuka".into() } else if link.once { format!("sekali buka, sampai {until}") } else { format!("sampai {until}") });
+        about.push(if link.used { "sudah dibuka".into() } else if link.once { format!("sekali buka, {until}") } else { until });
         if link.password {
             about.push("berkata sandi".into());
         }

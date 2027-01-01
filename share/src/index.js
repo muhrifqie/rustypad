@@ -41,24 +41,38 @@ async function readUpTo(request, max) {
 
 async function create(request, env) {
   const url = new URL(request.url);
-  const seconds = Number(url.searchParams.get("seconds"));
-  if (!Number.isInteger(seconds) || seconds < MIN_SECONDS || seconds > MAX_SECONDS) return json({ error: "seconds" }, 400);
+  // 0 keeps the note until its owner revokes it
+  const seconds = Number(url.searchParams.get("seconds") || NaN);
+  if (!Number.isInteger(seconds) || (seconds !== 0 && seconds < MIN_SECONDS) || seconds > MAX_SECONDS) return json({ error: "seconds" }, 400);
   const data = await readUpTo(request, MAX_BYTES);
   if (!data) return json({ error: "too_big" }, 413);
   if (data.byteLength < 28) return json({ error: "empty" }, 400);
-  const id = newId();
-  const expires = Date.now() + seconds * 1000;
-  await env.NOTES.getByName(id).put(data, {
+  // RustyPad names the note itself: the name and the key both come from the link's code, which never gets here
+  const id = url.searchParams.get("id") ?? newId();
+  if (!ID.test(id)) return json({ error: "id" }, 400);
+  const expires = seconds && Date.now() + seconds * 1000;
+  const stored = await env.NOTES.getByName(id).put(data, {
     expires,
     once: url.searchParams.get("once") === "1",
     password: url.searchParams.get("password") === "1",
   });
-  return json({ id, expires }, 201);
+  return stored ? json({ id, expires }, 201) : json({ error: "taken" }, 409);
+}
+
+/** Everything lives under /t, so that it fits beside WaroengMail on one domain; links from before that go on to it. */
+function page(request, env, url, path) {
+  if (!["GET", "HEAD"].includes(request.method)) return json({ error: "method" }, 405);
+  if (path !== "" && path !== "/" && !ID.test(path.slice(1))) return new Response("Tidak ditemukan", { status: 404 });
+  if (!/^\/t(\/|$)/.test(url.pathname)) return new Response(null, { status: 302, headers: { Location: `/t${path === "/" ? "" : path}` } });
+  return env.ASSETS.fetch(new URL("/t", url));
 }
 
 export default {
   async fetch(request, env) {
-    const [, , kind, id, act, more] = new URL(request.url).pathname.split("/");
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/^\/t(?=\/|$)/, "");
+    if (!path.startsWith("/api/")) return page(request, env, url, path);
+    const [, , kind, id, act, more] = path.split("/");
     if (kind !== "notes" || more !== undefined) return json({ error: "not_found" }, 404);
     if (!id) {
       if (request.method !== "POST") return json({ error: "method" }, 405);
@@ -89,13 +103,15 @@ export default {
 
 export class Note extends DurableObject {
   async put(data, about) {
+    if (await this.about()) return false;
     await this.ctx.storage.put({ data, about });
-    await this.ctx.storage.setAlarm(about.expires);
+    if (about.expires) await this.ctx.storage.setAlarm(about.expires);
+    return true;
   }
 
   async about() {
     const about = await this.ctx.storage.get("about");
-    return about && about.expires > Date.now() ? about : null;
+    return about && (!about.expires || about.expires > Date.now()) ? about : null;
   }
 
   async open() {
