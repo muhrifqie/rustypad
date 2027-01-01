@@ -46,6 +46,8 @@ pub struct SavedTab {
     pub language: Option<String>,
     /// The marked lines, from 0.
     pub bookmarks: Vec<usize>,
+    /// Added to the text's size on its side of a split window.
+    pub zoom: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -56,7 +58,8 @@ pub struct State {
     pub window: Option<SavedWindow>,
     pub find: Options,
     pub tabs: Vec<SavedTab>,
-    /// How the window is split, when it is. Its items are places in `tabs`.
+    /// How the window is split, when it is. Its items are places in `tabs`; `2+` is the second view
+    /// of tab 2.
     pub layout: Option<SerializedLayout>,
 }
 

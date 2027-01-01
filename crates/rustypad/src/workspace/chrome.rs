@@ -86,6 +86,10 @@ impl Workspace {
     pub(crate) fn open_popup(&mut self, kind: PopupKind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab(cx) else { return };
         let table = tab.read(cx).is_table();
+        let single = match kind {
+            PopupKind::Tab { pane, item, .. } => self.tab_at(pane, item, cx).is_some_and(|t| t.read(cx).twin(cx).is_none() && !t.read(cx).is_untouched(cx)),
+            _ => false,
+        };
         let split = self.is_split(cx);
         let (format, language, editor) = {
             let t = tab.read(cx);
@@ -220,7 +224,7 @@ impl Workspace {
                         })
                     }),
                 PopupKind::Tools => {
-                    let m = m.entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).separator();
+                    let m = m.entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).entry("Panduan pintasan…", Box::new(keys::ShowGuide), &editor).separator();
                     let m = Tool::ALL.iter().enumerate().fold(m, |m, (i, tool)| {
                         // a line between the groups: lines, order, letters, formats
                         let m = if matches!(tool, Tool::SortAsc | Tool::Upper | Tool::JsonFormat) { m.separator() } else { m };
@@ -247,6 +251,13 @@ impl Workspace {
                     }))
                 }),
                 PopupKind::Tab { pane, item, .. } => {
+                    let m = m.when(single, |m| {
+                        let weak = weak.clone();
+                        m.item(PopupMenuItem::new("Tampilkan juga di sisi lain").on_click(move |_, window, cx| {
+                            weak.update(cx, |this, cx| this.show_twice(pane, item, SplitDirection::Right, window, cx)).ok();
+                        }))
+                        .separator()
+                    });
                     let more = tabs.iter().filter(|t| t.0 == pane).count() > 1;
                     let on_panes = |label: &'static str, f: fn(&mut inal_panes::PaneGroup, PaneId, ItemId, &mut Window, &mut Context<inal_panes::PaneGroup>)| {
                         let weak = weak.clone();
@@ -488,6 +499,7 @@ impl Workspace {
             .child(button("spaces", IconName::Pilcrow, "Tampilkan spasi", None, Box::new(keys::ToggleSpaces)).active(spaces))
             .child(button("numbers", IconName::ListOrdered, "Nomor baris", None, Box::new(keys::ToggleNumbers)).active(numbers))
             .child(line())
+            .child(button("guide", IconName::Keyboard, "Panduan pintasan", Some("f1"), Box::new(keys::ShowGuide)))
             .child(button("palette", IconName::Command, "Semua perintah", Some("ctrl-shift-p"), Box::new(keys::CommandPalette)))
             .child(button("font", IconName::ALargeSmall, "Font", None, Box::new(keys::ChooseFont)));
         div()
@@ -543,7 +555,7 @@ impl Workspace {
         let lines = format!("{} baris", dots(text.lines_len()));
         let place = format!("Baris {}, Kolom {}", dots(at.line as usize + 1), dots(at.character as usize + 1));
         let counts = tab.counts();
-        let (format, font_size) = (tab.format(), Settings::get(cx).font_size);
+        let (format, font_size) = (tab.format(), tab.font_size(cx));
         let eol = EOLS.iter().find(|(e, _)| *e == format.eol).map_or("", |(_, l)| *l);
 
         let line = || div().w(px(1.)).h(ui(12.)).flex_none().bg(p.divider);
@@ -602,7 +614,7 @@ impl Workspace {
                 button("status-zoom")
                     .child(format!("{}%", (font_size / DEFAULT_FONT_SIZE * 100.).round()))
                     .tooltip(|window, cx| inal_ui::widgets::tooltip("Kembali ke ukuran normal".into(), Some("ctrl-0".into()), window, cx))
-                    .on_click(|_, _, cx| Self::zoom(None, cx)),
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom(Some(this.panes.read(cx).active_pane()), None, cx))),
             )
             .into_any_element()
     }

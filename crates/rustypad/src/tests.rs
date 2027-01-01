@@ -672,7 +672,11 @@ fn a_split_window_comes_back_and_joins(cx: &mut TestAppContext) {
     {
         let (ws, cx) = start_in(data.clone(), files.to_vec(), cx);
         // the tab in front moves over, with its text
-        cx.simulate_keystrokes("ctrl-\\");
+        ws.update_in(cx, |ws, window, cx| {
+            let (pane, item) = (ws.panes.read(cx).active_pane(), ws.panes.read(cx).active_item_id().unwrap());
+            ws.split_tab(pane, item, inal_panes::SplitDirection::Right, window, cx);
+        });
+        cx.run_until_parked();
         assert_eq!(panes(&ws, cx), ["a.txt b.txt", "c.txt"]);
         cx.simulate_input("x");
         assert_eq!(text(&ws, cx), "xc");
@@ -693,16 +697,131 @@ fn a_split_window_comes_back_and_joins(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_only_tab_gets_an_empty_one_beside_it(cx: &mut TestAppContext) {
+fn closing_every_other_side_joins_the_window(cx: &mut TestAppContext) {
     let dir = temp_dir("split-one");
     let file = write(&dir.join("a.txt"), b"a");
     let (ws, cx) = start(vec![file], cx);
-    cx.simulate_keystrokes("ctrl-shift-\\");
-    assert_eq!(titles(&ws, cx).len(), 2);
+    cx.simulate_keystrokes("ctrl-shift-\\ ctrl-shift-\\");
+    assert_eq!(titles(&ws, cx).len(), 3);
     assert_eq!(text(&ws, cx), "");
-    // closing it leaves one side
-    cx.simulate_keystrokes("ctrl-w");
+    cx.simulate_keystrokes("ctrl-w ctrl-w");
     cx.run_until_parked();
     assert!(!ws.read_with(cx, |ws, cx| ws.is_split(cx)));
+    assert_eq!(text(&ws, cx), "a");
+}
+
+fn both(ws: &Entity<Workspace>, cx: &VisualTestContext) -> Vec<(String, bool)> {
+    ws.read_with(cx, |ws, cx| ws.tabs.iter().map(|t| (t.read(cx).state.read(cx).text().to_string(), t.read(cx).is_dirty())).collect())
+}
+
+#[gpui::test]
+fn one_file_on_two_sides_is_one_text(cx: &mut TestAppContext) {
+    let dir = temp_dir("twin");
+    let file = write(&dir.join("a.txt"), b"satu\ndua");
+    let (ws, cx) = start(vec![file.clone()], cx);
+    cx.simulate_keystrokes("ctrl-home ctrl-\\ ctrl-end");
+    cx.simulate_input("abc");
+    let same = |t: &str, dirty: bool| vec![(t.to_string(), dirty); 2];
+    assert_eq!(both(&ws, cx), same("satu\nduaabc", true));
+    // the other side stayed where it was
+    cx.simulate_keystrokes("f8");
+    cx.simulate_input("(");
+    assert_eq!(both(&ws, cx), same("(satu\nduaabc", true));
+    // undone from the copy: first the newest change, wherever it was made; typed letters are one step
+    cx.simulate_keystrokes("f8 ctrl-z");
+    cx.run_until_parked();
+    assert_eq!(both(&ws, cx), same("satu\nduaabc", true));
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    assert_eq!(both(&ws, cx), same("satu\ndua", false));
+    cx.simulate_keystrokes("ctrl-y");
+    cx.run_until_parked();
+    assert_eq!(both(&ws, cx), same("satu\nduaabc", true));
+    // several carets at once
+    cx.simulate_keystrokes("ctrl-home alt-shift-down");
+    cx.simulate_input("-");
+    assert_eq!(both(&ws, cx), same("-satu\n-duaabc", true));
+    // saved from either side, it is saved on both
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(both(&ws, cx), same("-satu\n-duaabc", false));
+    assert_eq!(std::fs::read(&file).unwrap(), b"-satu\n-duaabc");
+}
+
+#[gpui::test]
+fn closing_one_view_keeps_the_other(cx: &mut TestAppContext) {
+    for first in [true, false] {
+        let dir = temp_dir("twin-close");
+        let file = write(&dir.join("a.txt"), b"a");
+        let (ws, cx) = start(vec![file], cx);
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("ctrl-\\");
+        cx.simulate_input("y");
+        if first {
+            cx.simulate_keystrokes("f8");
+        }
+        cx.simulate_keystrokes("ctrl-w");
+        cx.run_until_parked();
+        // no question: nothing is lost
+        assert!(!asked(&ws, cx));
+        assert_eq!(both(&ws, cx), [("xya".to_string(), true)], "first: {first}");
+        cx.simulate_keystrokes("ctrl-z ctrl-z");
+        assert_eq!(text(&ws, cx), "a");
+        cx.simulate_input("z");
+        cx.simulate_keystrokes("ctrl-w");
+        assert!(asked(&ws, cx));
+    }
+}
+
+#[gpui::test]
+fn two_views_and_their_sizes_survive_a_restart(cx: &mut TestAppContext) {
+    let dir = temp_dir("twin-keep");
+    let data = dir.join("data");
+    let file = write(&dir.join("a.txt"), b"a");
+    let sizes = |ws: &Entity<Workspace>, cx: &VisualTestContext| ws.read_with(cx, |ws, cx| ws.tabs.iter().map(|t| (t.read(cx).is_copy(), t.read(cx).zoom())).collect::<Vec<_>>());
+    {
+        let (ws, cx) = start_in(data.clone(), vec![file], cx);
+        cx.simulate_keystrokes("ctrl-\\");
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("f8 ctrl-= ctrl-=");
+        assert_eq!(sizes(&ws, cx), [(false, 2.), (true, 0.)]);
+        cx.run_until_parked();
+        assert!(cx.simulate_close());
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!(both(&ws, cx), vec![("xa".to_string(), true); 2]);
+    assert_eq!(sizes(&ws, cx), [(false, 2.), (true, 0.)]);
+    // one side again: one size again
+    cx.simulate_keystrokes("ctrl-\\");
+    cx.run_until_parked();
+    assert_eq!(sizes(&ws, cx), [(false, 0.)]);
+    assert_eq!(text(&ws, cx), "xa");
+}
+
+#[gpui::test]
+fn the_guide_names_every_shortcut(cx: &mut TestAppContext) {
+    let (ws, cx) = start(vec![], cx);
+    cx.simulate_keystrokes("f1");
+    assert!(ws.read_with(cx, |ws, _| ws.guide.is_some()));
+    let listed: Vec<&'static str> = crate::guide::GROUPS.iter().flat_map(|(_, all)| all.iter()).map(|(k, _)| *k).collect();
+    cx.update(|_, cx| {
+        let map = cx.key_bindings();
+        let map = map.borrow();
+        let name = |k: &gpui_kit::Keystroke| format!("{:?} {}", k.modifiers, k.key);
+        let keys = |b: &gpui_kit::KeyBinding| b.keystrokes().iter().map(|k| name(k.inner())).collect::<Vec<_>>().join(" ");
+        let bound: Vec<(String, String)> = map.bindings().map(|b| (keys(b), format!("{}{:?}", b.action().name(), b.action()))).collect();
+        let norm = |k: &'static str| gpui_kit::Keystroke::parse(k).map(|k| name(&k)).unwrap_or_default();
+        let listed: Vec<String> = listed.iter().map(|k| norm(k)).collect();
+        for k in &listed {
+            let mouse = ["geser", "klik", "gulir"].iter().any(|m| k.ends_with(m));
+            assert!(mouse || bound.iter().any(|(b, _)| b == k), "{k} does nothing");
+        }
+        for (k, action) in bound.iter().filter(|(_, a)| a.starts_with("rustypad::")) {
+            assert!(bound.iter().any(|(b, a)| a == action && listed.contains(b)), "{k} ({action}) is not in the guide");
+        }
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(ws.read_with(cx, |ws, _| ws.guide.is_none()));
+    cx.simulate_input("a");
     assert_eq!(text(&ws, cx), "a");
 }

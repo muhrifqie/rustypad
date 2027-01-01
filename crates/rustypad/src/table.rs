@@ -47,6 +47,7 @@ pub struct Table {
     only: Option<Kind>,
     at: usize,
     told: SharedString,
+    zoom: f32,
     scroll: UniformListScrollHandle,
     task: Option<Task<()>>,
     _sub: Subscription,
@@ -69,6 +70,7 @@ impl Table {
             only: None,
             at,
             told: "".into(),
+            zoom: 0.,
             scroll: UniformListScrollHandle::new(),
             task: None,
             _sub: cx.observe_global::<Theme>(|_, cx| cx.notify()),
@@ -96,6 +98,11 @@ impl Table {
                 this.lay_out(cx);
             });
         }));
+        cx.notify();
+    }
+
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        self.zoom = zoom;
         cx.notify();
     }
 
@@ -294,7 +301,7 @@ impl Render for Table {
         let p = *Theme::get(cx).palette();
         let (font, size) = {
             let f = &Theme::get(cx).fonts;
-            (f.mono(FontWeight::NORMAL, FontStyle::Normal), px(f.mono_size))
+            (f.mono(FontWeight::NORMAL, FontStyle::Normal), px(f.mono_size + self.zoom))
         };
         let id = window.text_system().resolve_font(&font);
         let letter = window.text_system().ch_advance(id, size).unwrap_or(size * 0.6);

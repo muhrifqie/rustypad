@@ -16,11 +16,12 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::input::{Escape, Replace, Search};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_panes::{ItemId, PaneGroup, PaneGroupEvent, PaneId, SerializedLayout, SerializedNode, SplitDirection};
+use inal_panes::{DropPlacement, ItemId, PaneGroup, PaneGroupEvent, PaneId, SerializedLayout, SerializedNode, SplitDirection};
 use inal_ui::icons::IconName;
 use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, SettingsError, TEXT, Theme, ui};
 
+use crate::caret::Zoom;
 use crate::document::{self, Stamp, same_path};
 use crate::find::Step;
 use crate::find_panel::{FindPanel, Page};
@@ -28,6 +29,7 @@ use crate::font_panel::FontPanel;
 use crate::glass::{Glass, Poll};
 use crate::keys;
 use crate::motion::{Enter, enter};
+use crate::guide::Guide;
 use crate::palette::Palette;
 use crate::results::Results;
 use crate::session::{Restored, Session, Snapshot};
@@ -101,8 +103,11 @@ pub struct Workspace {
     pub(crate) fonts: Option<(Entity<FontPanel>, Subscription)>,
     pub(crate) results: Option<(Entity<Results>, Subscription)>,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
+    pub(crate) guide: Option<(Entity<Guide>, Subscription)>,
     stop_scan: Arc<AtomicBool>,
     save_task: Option<Task<()>>,
+    /// How much larger the text of each side is, while the window is split.
+    zooms: HashMap<PaneId, f32>,
     glass: Glass,
     glass_look: Option<([u8; 5], bool)>,
     applied: Option<(bool, WindowBackgroundAppearance)>,
@@ -165,8 +170,10 @@ impl Workspace {
             fonts: None,
             results: None,
             palette: None,
+            guide: None,
             stop_scan: Arc::default(),
             save_task: None,
+            zooms: HashMap::new(),
             glass: Glass::default(),
             glass_look: None,
             applied: None,
@@ -195,6 +202,12 @@ impl Workspace {
     }
 
     fn track(&mut self, tab: Entity<EditorTab>, cx: &mut Context<Self>) {
+        let (id, caret) = (tab.entity_id(), tab.read(cx).caret.clone());
+        let zoom = cx.subscribe(&caret, move |this, _, e: &Zoom, cx| {
+            let pane = this.place_of(id, cx).map(|(pane, _)| pane);
+            this.zoom(pane, Some(e.0), cx);
+        });
+        self.tab_subs.push((id, zoom));
         let sub = cx.observe(&tab, |this, _, cx| {
             // the tab bar shows the name and the unsaved dot
             this.panes.update(cx, |_, cx| cx.notify());
@@ -234,15 +247,23 @@ impl Workspace {
                 self.open_popup(PopupKind::Tab { pane: *pane, item: *item, at: *position }, window, cx)
             }
             PaneGroupEvent::CloseRequested { pane, item } => {
-                let id = self.panes.read(cx).pane_items(*pane).into_iter().find(|(i, _)| i == item).map(|(_, i)| i.view().entity_id());
-                if let Some(tab) = self.tabs.iter().find(|t| Some(t.entity_id()) == id).cloned() {
+                if let Some(tab) = self.tab_at(*pane, *item, cx) {
+                    if let Some(copy) = tab.read(cx).twin(cx) {
+                        return self.close_first(*pane, *item, tab, copy, window, cx);
+                    }
                     self.ask(Question::CloseTab { pane: *pane, item: *item, tab }, window, cx);
                 }
             }
             PaneGroupEvent::ActiveItemChanged | PaneGroupEvent::LayoutChanged => {
                 let open: Vec<EntityId> = self.panes.read(cx).items().map(|i| i.view().entity_id()).collect();
+                for closed in self.tabs.iter().filter(|t| !open.contains(&t.entity_id())) {
+                    if let Some(other) = closed.read(cx).twin(cx) {
+                        other.update(cx, |t, cx| t.leave_twin(cx));
+                    }
+                }
                 self.tabs.retain(|t| open.contains(&t.entity_id()));
                 self.tab_subs.retain(|(id, _)| open.contains(id));
+                self.sync_sides(cx);
                 if self.find_open {
                     let tab = self.active_tab(cx);
                     self.find.update(cx, |f, cx| f.set_tab(tab, cx));
@@ -276,19 +297,85 @@ impl Workspace {
         self.panes.update(cx, |p, cx| p.split_pane(pane, dir, Box::new(TabItem(tab)), window, cx));
     }
 
+    pub(crate) fn tab_at(&self, pane: PaneId, item: ItemId, cx: &App) -> Option<Entity<EditorTab>> {
+        let id = self.panes.read(cx).pane_items(pane).into_iter().find(|(i, _)| *i == item).map(|(_, i)| i.view().entity_id())?;
+        self.tabs.iter().find(|t| t.entity_id() == id).cloned()
+    }
+
+    /// The tab's file also on a new side of the window. A file is in two places at most: then the tab itself moves.
+    pub(crate) fn show_twice(&mut self, pane: PaneId, item: ItemId, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tab_at(pane, item, cx) else { return };
+        if tab.read(cx).is_untouched(cx) || tab.read(cx).twin(cx).is_some() {
+            return self.split_tab(pane, item, dir, window, cx);
+        }
+        let copy = cx.new(|cx| EditorTab::copy_of(&tab, window, cx));
+        self.track(copy.clone(), cx);
+        self.panes.update(cx, |p, cx| p.split_pane(pane, dir, Box::new(TabItem(copy)), window, cx));
+    }
+
+    /// The first of two views is closed: the copy goes, and the first, with its history, stands in its place.
+    fn close_first(&mut self, pane: PaneId, item: ItemId, first: Entity<EditorTab>, copy: Entity<EditorTab>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((to, old)) = self.place_of(copy.entity_id(), cx) else { return };
+        first.update(cx, |t, cx| t.stand_in(&copy, cx));
+        self.panes.update(cx, |p, cx| {
+            let Some(tab) = p.detach_tab(pane, item, window, cx) else { return };
+            let at = p.pane_items(to).iter().position(|(i, _)| *i == old).unwrap_or(0);
+            let shown = p.front_of(to).filter(|i| *i != old);
+            p.insert_item(to, tab, DropPlacement::TabAt(at), window, cx);
+            p.close_item(to, old, true, window, cx);
+            if let Some(shown) = shown {
+                p.select_tab(to, shown, window, cx);
+            }
+            if p.panes().contains(&pane) {
+                p.activate_pane(pane, window, cx);
+            }
+        });
+    }
+
+    /// Which tabs are in sight and how large their text is.
+    fn sync_sides(&mut self, cx: &mut Context<Self>) {
+        let (sides, front) = {
+            let p = self.panes.read(cx);
+            let sides: Vec<(PaneId, Vec<EntityId>)> = p.panes().into_iter().map(|pane| (pane, p.pane_items(pane).into_iter().map(|(_, i)| i.view().entity_id()).collect())).collect();
+            (sides, p.front_items().into_iter().map(|i| i.view().entity_id()).collect::<Vec<_>>())
+        };
+        if sides.len() < 2 {
+            self.zooms.clear();
+        }
+        self.zooms.retain(|pane, _| sides.iter().any(|(id, _)| id == pane));
+        for (pane, items) in sides {
+            let zoom = self.zooms.get(&pane).copied().unwrap_or(0.);
+            for tab in self.tabs.iter().filter(|t| items.contains(&t.entity_id())) {
+                tab.update(cx, |t, cx| {
+                    t.shown = front.contains(&cx.entity_id());
+                    t.set_zoom(zoom, cx);
+                });
+            }
+        }
+    }
+
     fn split(&mut self, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {
         let (pane, item) = {
             let panes = self.panes.read(cx);
             (panes.active_pane(), panes.active_item_id())
         };
         if let Some(item) = item {
-            self.split_tab(pane, item, dir, window, cx);
+            self.show_twice(pane, item, dir, window, cx);
         }
     }
 
     /// All tabs side by side in one pane again, the same one in front.
     fn join_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let front = self.active_tab(cx).map(|t| t.entity_id().as_u64().to_string());
+        let mut front = self.active_tab(cx);
+        for copy in self.tabs.iter().filter(|t| t.read(cx).is_copy()).cloned().collect::<Vec<_>>() {
+            let (Some(first), Some((pane, item))) = (copy.read(cx).twin(cx), self.place_of(copy.entity_id(), cx)) else { continue };
+            if front.as_ref() == Some(&copy) {
+                first.update(cx, |t, cx| t.stand_in(&copy, cx));
+                front = Some(first);
+            }
+            self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
+        }
+        let front = front.map(|t| t.entity_id().as_u64().to_string());
         self.panes.update(cx, |p, cx| {
             let items: Vec<String> = p.serialize(cx).root.items().into_iter().cloned().collect();
             let active = items.iter().position(|i| Some(i) == front.as_ref()).unwrap_or(0);
@@ -302,6 +389,9 @@ impl Workspace {
             let at = all.iter().position(|id| *id == p.active_pane()).unwrap_or(0);
             p.activate_pane(all[(at + 1) % all.len()], window, cx);
         });
+        if let Some(tab) = self.active_tab(cx) {
+            tab.update(cx, |t, cx| t.back_to_caret(cx));
+        }
     }
 
     // ---- opening ---------------------------------------------------------------------------------------------------
@@ -335,12 +425,13 @@ impl Workspace {
         self.opening += self.pending.len();
         cx.spawn_in(window, async move |this, cx| {
             let (mut place, mut front) = (0, None);
-            let mut made = HashMap::new();
+            let (mut made, mut zooms) = (HashMap::new(), HashMap::new());
             while let Ok(Some((saved, read))) = this.update(cx, |this, _| this.pending.front().map(|t| (t.clone(), this.session.read(t)))) {
                 let got = cx.background_executor().spawn(async move { read() }).await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.opening -= 1;
                     this.pending.pop_front();
+                    let zoom = saved.zoom;
                     let read = got.is_ok();
                     match got {
                         Ok(Restored::File(l)) => {
@@ -370,6 +461,9 @@ impl Workspace {
                     }
                     if let Some(tab) = this.active_tab(cx).filter(|_| read) {
                         made.insert(place.to_string(), tab.entity_id().as_u64().to_string());
+                        if zoom != 0. {
+                            zooms.insert(tab.entity_id(), zoom);
+                        }
                     }
                     if place == active {
                         front = this.active_tab(cx);
@@ -380,10 +474,25 @@ impl Workspace {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(layout) = this.session.state.layout.take() {
+                    let zoomed: Vec<(EntityId, f32)> = this.tabs.iter().filter_map(|t| Some((t.entity_id(), *zooms.get(&t.entity_id())?))).collect();
+                    let copies: Vec<String> = layout.root.items().into_iter().filter(|i| i.ends_with('+')).cloned().collect();
+                    for name in copies {
+                        let first = made.get(name.trim_end_matches('+')).cloned();
+                        let Some(first) = this.tabs.iter().find(|t| Some(t.entity_id().as_u64().to_string()) == first).cloned() else { continue };
+                        let copy = cx.new(|cx| EditorTab::copy_of(&first, window, cx));
+                        made.insert(name, copy.entity_id().as_u64().to_string());
+                        this.add(copy, window, cx);
+                    }
                     let root = layout.root.renamed(&|place| made.get(place).cloned());
                     this.panes.update(cx, |p, cx| p.arrange(&SerializedLayout { root, ..layout }, window, cx));
+                    for (tab, zoom) in zoomed {
+                        if let Some((pane, _)) = this.place_of(tab, cx) {
+                            this.zooms.insert(pane, zoom);
+                        }
+                    }
                 }
-                if let Some((pane, item)) = front.and_then(|t| this.place_of(t.entity_id(), cx)) {
+                let second = this.active_tab(cx).filter(|t| front.as_ref().is_some_and(|f| t.read(cx).twin(cx).as_ref() == Some(f)));
+                if let Some((pane, item)) = second.or(front).and_then(|t| this.place_of(t.entity_id(), cx)) {
                     this.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx));
                 }
                 this.keep_question_focus(window, cx);
@@ -523,7 +632,7 @@ impl Workspace {
     // ---- closing ---------------------------------------------------------------------------------------------------
 
     fn unsaved<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<EditorTab>> {
-        self.tabs.iter().filter(|t| t.read(cx).is_dirty())
+        self.tabs.iter().filter(|t| t.read(cx).is_dirty() && !t.read(cx).is_copy())
     }
 
     /// Windows asks to close the window. Unsaved text is kept for the next start; only when that fails the user is asked.
@@ -594,18 +703,27 @@ impl Workspace {
     fn snapshot(&mut self, cx: &mut Context<Self>) -> (Snapshot, Vec<String>) {
         let order: Vec<EntityId> = self.panes.read(cx).items().map(|i| i.view().entity_id()).collect();
         let front = self.active_tab(cx);
-        let mut places = HashMap::new();
+        let (mut places, mut copies) = (HashMap::<String, String>::new(), Vec::new());
         let (mut tabs, mut texts, mut active) = (Vec::new(), Vec::new(), 0);
         for id in order {
             let Some(tab) = self.tabs.iter().find(|t| t.entity_id() == id).cloned() else { continue };
+            if tab.read(cx).is_copy() {
+                copies.extend(tab.read(cx).twin(cx).map(|first| (id, first)));
+                continue;
+            }
             if tab.read(cx).is_untouched(cx) {
                 continue;
             }
-            if front.as_ref() == Some(&tab) {
+            if front.as_ref().is_some_and(|f| *f == tab || f.read(cx).is_copy() && f.read(cx).twin(cx).as_ref() == Some(&tab)) {
                 active = tabs.len();
             }
             places.insert(id.as_u64().to_string(), tabs.len().to_string());
             tabs.push(tab.update(cx, |t, cx| t.remember(&mut texts, cx)));
+        }
+        for (copy, first) in copies {
+            if let Some(place) = places.get(&first.entity_id().as_u64().to_string()) {
+                places.insert(copy.as_u64().to_string(), format!("{place}+"));
+            }
         }
         if !self.pending.is_empty() {
             active = self.session.state.active;
@@ -760,7 +878,16 @@ impl Workspace {
         cx.notify();
     }
 
-    fn zoom(by: Option<f32>, cx: &mut App) {
+    /// In a split window the text of one side, else everywhere. `by`: none is back to normal.
+    fn zoom(&mut self, pane: Option<PaneId>, by: Option<f32>, cx: &mut Context<Self>) {
+        if let Some(pane) = pane.filter(|_| self.is_split(cx)) {
+            let size = Settings::get(cx).font_size;
+            let now = self.zooms.get(&pane).copied().unwrap_or(0.);
+            self.zooms.insert(pane, by.map_or(DEFAULT_FONT_SIZE, |b| (size + now + b).clamp(6., 72.)) - size);
+            self.sync_sides(cx);
+            self.remember_soon(cx);
+            return cx.notify();
+        }
         Settings::update(cx, |s| s.font_size = by.map_or(DEFAULT_FONT_SIZE, |b| s.font_size + b));
     }
 
@@ -1070,9 +1197,9 @@ impl Render for Workspace {
             .on_action(|_: &keys::ToggleNumbers, _, cx| Settings::update(cx, |s| s.line_numbers = !s.line_numbers))
             .on_action(|_: &keys::ToggleSpaces, _, cx| Settings::update(cx, |s| s.show_spaces = !s.show_spaces))
             .on_action(|_: &keys::ToggleWrap, _, cx| Settings::update(cx, |s| s.word_wrap = !s.word_wrap))
-            .on_action(|_: &keys::ZoomIn, _, cx| Self::zoom(Some(1.), cx))
-            .on_action(|_: &keys::ZoomOut, _, cx| Self::zoom(Some(-1.), cx))
-            .on_action(|_: &keys::ZoomReset, _, cx| Self::zoom(None, cx))
+            .on_action(cx.listener(|this, _: &keys::ZoomIn, _, cx| this.zoom(Some(this.panes.read(cx).active_pane()), Some(1.), cx)))
+            .on_action(cx.listener(|this, _: &keys::ZoomOut, _, cx| this.zoom(Some(this.panes.read(cx).active_pane()), Some(-1.), cx)))
+            .on_action(cx.listener(|this, _: &keys::ZoomReset, _, cx| this.zoom(Some(this.panes.read(cx).active_pane()), None, cx)))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(Hsla { a: 0.08, ..accent }))
             .on_drop(cx.listener(|this, d: &ExternalPaths, window, cx| {
                 if this.question.is_none() {
@@ -1087,6 +1214,7 @@ impl Render for Workspace {
             .when(self.find_open, |d| d.child(self.find.clone()))
             .children(self.fonts.as_ref().map(|(f, _)| f.clone()))
             .children(self.palette.as_ref().map(|(p, _)| p.clone()))
+            .children(self.guide.as_ref().map(|(g, _)| g.clone()))
             .children(popup)
             .when_some(toasts, |d, t| d.child(t))
             .when_some(question, |d, q| d.child(q))

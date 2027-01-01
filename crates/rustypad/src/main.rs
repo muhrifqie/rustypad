@@ -21,6 +21,7 @@ mod menu;
 mod notes;
 mod pairs;
 mod motion;
+mod guide;
 mod palette;
 mod results;
 mod session;
@@ -80,7 +81,7 @@ gpui_kit::assets::icon_assets!(Icons, [
     ALargeSmall, ArrowDown, ArrowUp, ArrowUpDown, Asterisk, Ban, BookOpen, Calendar, CaseSensitive, Check,
     ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, CircleCheck, CircleX, ClipboardPaste,
     Close, Columns2, Command, Copy, Delete, Ellipsis, ExternalLink, Eye, EyeOff, File, FilePlus, FileText,
-    Folder, FolderOpen, FolderSearch, Funnel, Github, GripVertical, Inbox, Info, Inspector, ListOrdered, Loader,
+    Folder, FolderOpen, FolderSearch, Funnel, Github, GripVertical, Inbox, Info, Inspector, Keyboard, ListOrdered, Loader,
     Maximize, Mic, Minimize, Minus, Moon, Palette, PanelBottom, PanelBottomOpen, PanelLeft, PanelLeftClose,
     PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Pilcrow, Plus, Puzzle, Redo2, RefreshCw,
     Replace, Rows2, Save, SaveAll, Scissors, Search, Settings, SortAscending, SortDescending, Square,

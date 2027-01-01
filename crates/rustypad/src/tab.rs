@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{
     Copy, Cut, Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecoration, OverviewRulerDecorationCollection, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _,
-    Backspace, Delete, InputEditsEvent, LineDecoration, LineDecorationProvider, MoveEnd, MoveHome, MoveLeft, MoveRight, MoveToNextWord, MoveToPreviousWord, Paste, TabSize, TextDecoration, TextDecorationCollection,
+    Backspace, Delete, InputEditsEvent, LineDecoration, LineDecorationProvider, MoveEnd, MoveHome, MoveLeft, MoveRight, MoveToNextWord, MoveToPreviousWord, Paste, Redo, TabSize, Undo, TextDecoration, TextDecorationCollection,
 };
 use gpui_kit::*;
 use inal_panes::{PaneItem, TabBadge};
@@ -37,7 +37,18 @@ const BIG: usize = 1_000_000;
 
 pub struct EditorTab {
     pub state: Entity<EditorState>,
-    caret: Entity<Caret>,
+    pub caret: Entity<Caret>,
+    /// The same file on the other side of the window, and whether this one is the copy. The first keeps the history and
+    /// is the one that is remembered.
+    twin: Option<(WeakEntity<EditorTab>, bool)>,
+    /// The copy waits for what an undo in the other changes, to go there.
+    follow: bool,
+    /// The carets, while the other side types.
+    held: Option<Vec<(Range<usize>, bool)>>,
+    /// In front on its side.
+    pub shown: bool,
+    /// Added to the text's size.
+    zoom: f32,
     path: Option<PathBuf>,
     /// The number in "Tanpa judul 2", for a tab that has no file yet.
     number: usize,
@@ -98,19 +109,19 @@ pub enum SaveNote {
 
 impl EditorTab {
     pub fn untitled(number: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::build(None, number, String::new(), Format::default(), None, window, cx)
+        Self::build(None, number, String::new(), Format::default(), None, Bookmarks::default(), window, cx)
     }
 
     pub fn from_loaded(loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Loaded { path, decoded, stamp } = loaded;
-        Self::build(Some(path), 0, decoded.text, decoded.format, stamp, window, cx)
+        Self::build(Some(path), 0, decoded.text, decoded.format, stamp, Bookmarks::default(), window, cx)
     }
 
     /// A tab of the last run whose text was not saved. `on_disk` is its file as it is now.
     pub fn from_unsaved(saved: &SavedTab, text: String, on_disk: Option<Loaded>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let now = on_disk.map(|l| (l.decoded, l.stamp));
         let format = saved.format.or(now.as_ref().map(|(d, _)| d.format)).unwrap_or_default();
-        let mut this = Self::build(saved.path.clone(), saved.number, text, format, saved.stamp, window, cx);
+        let mut this = Self::build(saved.path.clone(), saved.number, text, format, saved.stamp, Bookmarks::default(), window, cx);
         this.saved = Rope::from("");
         if let Some((decoded, stamp)) = now {
             this.saved_format = decoded.format;
@@ -146,6 +157,7 @@ impl EditorTab {
         self.picked = (language != language::of(self.path.as_deref())).then_some(language);
         self.state.update(cx, |s, cx| s.set_highlighter(language, cx));
         self.mark_notes(cx);
+        self.share(cx);
         cx.notify();
     }
 
@@ -155,6 +167,7 @@ impl EditorTab {
         text: String,
         format: Format,
         stamp: Option<Stamp>,
+        bookmarks: Bookmarks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -181,14 +194,13 @@ impl EditorTab {
         let notes = state.update(cx, |s, cx| s.create_decorations_collection(Vec::new(), cx));
         let same = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         let brackets = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
-        let bookmarks = Bookmarks::default();
         state.update(cx, |s, cx| s.create_line_decorations_collection(Rc::new(bookmarks.clone()), cx));
         let here_mark = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         let ruler = state.update(cx, |s, cx| s.create_overview_ruler_decorations_collection(Vec::new(), cx));
         let subs = vec![
-            cx.subscribe(&state, |this, _, e: &InputEvent, cx| {
+            cx.subscribe_in(&state, window, |this, _, e: &InputEvent, window, cx| {
                 if matches!(e, InputEvent::Change) {
-                    this.changed(cx);
+                    this.changed(window, cx);
                 }
             }),
             // the caret moved: the status bar shows where it is
@@ -218,6 +230,11 @@ impl EditorTab {
         let mut this = Self {
             state,
             caret,
+            twin: None,
+            follow: false,
+            held: None,
+            shown: true,
+            zoom: 0.,
             path,
             number,
             picked: None,
@@ -263,6 +280,7 @@ impl EditorTab {
     pub fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
         self.format = format;
         self.refresh_dirty(cx);
+        self.share(cx);
         cx.notify();
     }
 
@@ -276,10 +294,22 @@ impl EditorTab {
 
     /// A new tab nobody has used: opening a file takes its place.
     pub fn is_untouched(&self, cx: &App) -> bool {
-        self.path.is_none() && self.state.read(cx).text().len() == 0
+        self.path.is_none() && self.state.read(cx).text().len() == 0 && self.twin(cx).is_none()
     }
 
-    fn changed(&mut self, cx: &mut Context<Self>) {
+    fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_again(cx);
+        if let Some(twin) = self.twin(cx) {
+            let text = self.state.read(cx).text().clone();
+            if *twin.read(cx).state.read(cx).text() == text {
+                return;
+            }
+            self.held = None;
+            twin.update(cx, |t, cx| t.take_text(&text, window, cx));
+        }
+    }
+
+    fn look_again(&mut self, cx: &mut Context<Self>) {
         self.edits += 1;
         self.mark_notes(cx);
         self.point(cx);
@@ -299,6 +329,160 @@ impl EditorTab {
             self.dirty = dirty;
             cx.notify();
         }
+    }
+
+    // ---- the same file on the other side ---------------------------------------------------------------------------
+
+    /// A second view of `first`: what is changed in one is changed in the other.
+    pub fn copy_of(first: &Entity<Self>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let t = first.read(cx);
+        let (path, number, format, stamp, bookmarks) = (t.path.clone(), t.number, t.format, t.stamp, t.bookmarks.clone());
+        let (text, selection, scroll) = {
+            let s = t.state.read(cx);
+            (s.text().to_string(), s.selected_range(), s.scroll_y_f64())
+        };
+        let mut this = Self::build(path, number, text, format, stamp, bookmarks, window, cx);
+        this.twin = Some((first.downgrade(), true));
+        let me = cx.weak_entity();
+        first.update(cx, |t, cx| {
+            t.twin = Some((me, false));
+            cx.notify();
+        });
+        let (saved, saved_format, picked) = {
+            let t = first.read(cx);
+            (t.saved.clone(), t.saved_format, t.picked)
+        };
+        (this.saved, this.saved_format) = (saved, saved_format);
+        if let Some(language) = picked {
+            this.set_language(language, cx);
+        }
+        this.refresh_dirty(cx);
+        this.state.update(cx, |s, cx| {
+            s.set_selected_range(selection, cx);
+            s.set_scroll_y_f64(scroll, cx);
+        });
+        this
+    }
+
+    pub fn twin(&self, _: &App) -> Option<Entity<Self>> {
+        self.twin.as_ref()?.0.upgrade()
+    }
+
+    /// The other view was closed (it may still fade out).
+    pub fn leave_twin(&mut self, cx: &mut Context<Self>) {
+        self.twin = None;
+        cx.notify();
+    }
+
+    pub fn is_copy(&self) -> bool {
+        self.twin.as_ref().is_some_and(|(t, copy)| *copy && t.upgrade().is_some())
+    }
+
+    /// The copy is about to close and this one takes its place: it stands where the copy stood.
+    pub fn stand_in(&mut self, copy: &Entity<Self>, cx: &mut Context<Self>) {
+        self.twin = None;
+        let (selection, scroll) = {
+            let s = copy.read(cx).state.read(cx);
+            (s.selected_range(), s.scroll_y_f64())
+        };
+        self.state.update(cx, |s, cx| {
+            s.set_selected_range(selection, cx);
+            s.set_scroll_y_f64(scroll, cx);
+        });
+    }
+
+    /// Makes the text the same as the other side's, as one small change: the carets and the scrolling stay.
+    fn take_text(&mut self, new: &Rope, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.read(cx).text() == new {
+            return;
+        }
+        let (old, new) = (self.state.read(cx).text().to_string(), new.to_string());
+        let (range, with) = difference(&old, &new);
+        let end = range.start + with.len();
+        let moved = |at: usize| if at <= range.start { at } else if at >= range.end { at - range.end + end } else { end.min(at) };
+        let follow = std::mem::take(&mut self.follow);
+        let mut held = self.held.take();
+        // letter by letter typing stays one step to undo; brackets would be closed by the editor once more
+        let typed = range.is_empty() && with.chars().count() == 1 && with.chars().all(|c| c.is_alphanumeric() || c == ' ');
+        self.state.update(cx, |s, cx| {
+            let scroll = s.scroll_y_f64();
+            let selections: Vec<_> = held.take().unwrap_or_else(|| s.selections()).into_iter().map(|(r, reversed)| (moved(r.start)..moved(r.end), reversed)).collect();
+            if typed {
+                // setting the selection would end the step: where the caret was is kept aside
+                let at = old[..range.start].encode_utf16().count();
+                EntityInputHandler::replace_text_in_range(s, Some(at..at), with, window, cx);
+                s.set_scroll_y_f64(scroll, cx);
+                held = Some(selections);
+                return;
+            }
+            s.set_selected_range(range.clone(), cx);
+            s.replace(with.to_string(), window, cx);
+            if follow {
+                let at = s.text().offset_to_position(end);
+                s.set_cursor_position(at, window, cx);
+            } else {
+                s.set_selections(selections, cx);
+                s.set_scroll_y_f64(scroll, cx);
+            }
+        });
+        self.held = held;
+        self.look_again(cx);
+    }
+
+    /// The keyboard comes here by a key, not by a click that says where: the caret is where it was left.
+    pub fn back_to_caret(&mut self, cx: &mut Context<Self>) {
+        if let Some(held) = self.held.take() {
+            self.state.update(cx, |s, cx| s.set_selections(held, cx));
+        }
+    }
+
+    /// What is not text is the same on both sides too.
+    fn share(&mut self, cx: &mut Context<Self>) {
+        let Some(twin) = self.twin(cx) else { return };
+        let (path, picked, format, saved_format, stamp, saved) = (self.path.clone(), self.picked, self.format, self.saved_format, self.stamp, self.saved.clone());
+        twin.update(cx, |t, cx| {
+            let was = t.language();
+            (t.path, t.picked, t.format, t.saved_format, t.stamp, t.saved) = (path, picked, format, saved_format, stamp, saved);
+            let now = t.language();
+            if now != was {
+                t.state.update(cx, |s, cx| s.set_highlighter(now, cx));
+                t.mark_notes(cx);
+            }
+            t.refresh_dirty(cx);
+            cx.notify();
+        });
+    }
+
+    /// The first of the two knows every step, in the order it was made: it does the undoing for both.
+    fn undo_in_twin(&mut self, action: Box<dyn Action>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(twin) = self.twin(cx).filter(|t| self.is_copy() && t.read(cx).shown && !t.read(cx).is_table()) else { return };
+        cx.stop_propagation();
+        self.follow = true;
+        let focus = twin.read(cx).state.read(cx).focus_handle(cx);
+        window.defer(cx, move |window, cx| focus.dispatch_action(action.as_ref(), window, cx));
+    }
+
+    // ---- size ------------------------------------------------------------------------------------------------------
+
+    #[cfg(test)]
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    pub fn font_size(&self, cx: &App) -> f32 {
+        Theme::get(cx).fonts.mono_size + self.zoom
+    }
+
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        if self.zoom == zoom {
+            return;
+        }
+        self.zoom = zoom;
+        self.caret.update(cx, |c, _| c.zoom = zoom);
+        if let Some((table, _)) = &self.table {
+            table.update(cx, |t, cx| t.set_zoom(zoom, cx));
+        }
+        cx.notify();
     }
 
     /// Writes the text to `path` on a background thread. What is typed meanwhile stays unsaved.
@@ -325,6 +509,7 @@ impl EditorTab {
                 this.stamp = stamp;
                 this.saved = text;
                 this.refresh_dirty(cx);
+                this.share(cx);
                 cx.notify();
                 if was == format.encoding { SaveNote::Plain } else { SaveNote::BecameUtf8 { was } }
             });
@@ -356,11 +541,12 @@ impl EditorTab {
             stamp: self.stamp,
             language: self.picked.map(Into::into),
             bookmarks: self.bookmarks.0.borrow().iter().copied().collect(),
+            zoom: self.zoom,
         }
     }
 
     pub fn needs_backup(&self) -> bool {
-        self.dirty && self.backed_up != Some(self.edits)
+        self.dirty && !self.is_copy() && self.backed_up != Some(self.edits)
     }
 
     /// Its file was deleted by someone else: this is the only copy, so it counts as unsaved.
@@ -369,6 +555,7 @@ impl EditorTab {
             self.saved = Rope::from("");
             self.stamp = None;
             self.refresh_dirty(cx);
+            self.share(cx);
         }
     }
 
@@ -406,7 +593,7 @@ impl EditorTab {
             s.replace(edit.text, window, cx);
             s.set_selected_range(edit.select, cx);
         });
-        self.changed(cx);
+        self.changed(window, cx);
     }
 
     /// The first text of a new tab.
@@ -615,6 +802,9 @@ impl EditorTab {
     // ---- bookmarks -------------------------------------------------------------------------------------------------
 
     fn move_bookmarks(&mut self, e: &InputEditsEvent, cx: &mut Context<Self>) {
+        if self.is_copy() {
+            return;
+        }
         let mut rows = self.bookmarks.0.borrow_mut();
         if rows.is_empty() {
             return;
@@ -637,7 +827,9 @@ impl EditorTab {
                 rows.insert(row);
             }
         }
-        self.state.update(cx, |_, cx| cx.notify());
+        for state in std::iter::once(self.state.clone()).chain(self.twin(cx).map(|t| t.read(cx).state.clone())) {
+            state.update(cx, |_, cx| cx.notify());
+        }
         cx.notify();
     }
 
@@ -691,6 +883,7 @@ impl EditorTab {
             let (text, sign) = self.lines_source(cx);
             let row = self.caret_row(cx);
             let table = cx.new(|cx| Table::new(text, sign, row, cx));
+            table.update(cx, |t, cx| t.set_zoom(self.zoom, cx));
             let sub = cx.subscribe_in(&table, window, |this, _, e: &TableEvent, window, cx| {
                 if let TableEvent::At(row) | TableEvent::GoTo(row) = e {
                     let text = this.state.read(cx).text();
@@ -968,7 +1161,7 @@ impl EditorTab {
         };
         let Some(new) = query.replace_at(&text, &selection, with) else { return self.find_step(Step::Next, cx) };
         self.state.update(cx, |s, cx| s.replace(new, window, cx));
-        self.changed(cx);
+        self.changed(window, cx);
         self.find_step(Step::Here, cx);
     }
 
@@ -985,7 +1178,7 @@ impl EditorTab {
                 s.replace(new, window, cx);
                 s.set_selected_range(caret..caret, cx);
             });
-            self.changed(cx);
+            self.changed(window, cx);
         }
         n
     }
@@ -1002,6 +1195,20 @@ pub fn status_color(status: Status, dark: bool) -> Hsla {
         (Status::Active, false) => 0x1a7f37,
     };
     rgb(color).into()
+}
+
+/// The one stretch of `old` that is not the same in `new`, and what stands there instead.
+fn difference<'a>(old: &str, new: &'a str) -> (Range<usize>, &'a str) {
+    let same = |a: &mut dyn Iterator<Item = (u8, u8)>| a.take_while(|(a, b)| a == b).count();
+    let mut start = same(&mut old.bytes().zip(new.bytes()));
+    while !old.is_char_boundary(start) || !new.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = same(&mut old.as_bytes()[start..].iter().rev().copied().zip(new.as_bytes()[start..].iter().rev().copied()));
+    while !old.is_char_boundary(old.len() - end) || !new.is_char_boundary(new.len() - end) {
+        end -= 1;
+    }
+    (start..old.len() - end, &new[start..new.len() - end])
 }
 
 fn word_at(text: &str, at: usize) -> Range<usize> {
@@ -1077,6 +1284,8 @@ impl Render for EditorTab {
                     cx.stop_propagation();
                 }
             }))
+            .capture_action(cx.listener(|this, _: &Undo, window, cx| this.undo_in_twin(Box::new(Undo), window, cx)))
+            .capture_action(cx.listener(|this, _: &Redo, window, cx| this.undo_in_twin(Box::new(Redo), window, cx)))
             .capture_action::<MoveLeft>(step!(Left))
             .capture_action::<MoveRight>(step!(Right))
             .capture_action::<MoveToPreviousWord>(step!(WordLeft))
@@ -1102,7 +1311,7 @@ impl Render for EditorTab {
                         .h(relative(1.))
                         .gutter_style(gutter)
                         .font(fonts.mono(FontWeight::NORMAL, FontStyle::Normal))
-                        .text_size(px(fonts.mono_size))
+                        .text_size(px(self.font_size(cx)))
                         .line_height(relative(fonts.line_height))
                         // Windows would draw its own menu, at its own size: this one stays empty and the window drops ours
                         .context_menu(|menu, window, cx| {
@@ -1140,7 +1349,9 @@ impl PaneItem for TabItem {
     }
 
     fn can_close(&self, cx: &App) -> bool {
-        !self.0.read(cx).is_dirty()
+        let t = self.0.read(cx);
+        // (the copy may go at any time; the first has to take its place)
+        t.is_copy() || !t.is_dirty() && t.twin(cx).is_none()
     }
 
     /// An accent dot in place of the icon: not saved yet.

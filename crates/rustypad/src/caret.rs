@@ -10,7 +10,7 @@ use gpui_kit::component::input::{EditorState, InputEditsEvent, RopeExt as _, Tex
 use gpui_kit::*;
 use inal_ui::motion::ease::{ease_out_cubic, smoothstep};
 use inal_ui::motion::{Clock, Motion, Spring};
-use inal_ui::{Settings, Theme};
+use inal_ui::Theme;
 use web_time::Instant;
 
 use crate::block::{self, Block, Cell};
@@ -65,8 +65,15 @@ pub struct Caret {
     scroller: Option<Task<()>>,
     /// One letter's width.
     cell: Pixels,
+    /// Added to the text's size.
+    pub zoom: f32,
     _sub: Subscription,
 }
+
+/// Ctrl and the wheel: this many points more.
+pub struct Zoom(pub f32);
+
+impl EventEmitter<Zoom> for Caret {}
 
 impl Caret {
     pub fn new(editor: Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -88,6 +95,7 @@ impl Caret {
             drag: None,
             scroller: None,
             cell: px(8.),
+            zoom: 0.,
             _sub: sub,
         }
     }
@@ -254,7 +262,7 @@ impl Caret {
     fn paint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let font = Theme::get(cx).fonts.mono(FontWeight::NORMAL, FontStyle::Normal);
         let font = window.text_system().resolve_font(&font);
-        if let Ok(cell) = window.text_system().ch_advance(font, px(Theme::get(cx).fonts.mono_size)) {
+        if let Ok(cell) = window.text_system().ch_advance(font, px(Theme::get(cx).fonts.mono_size + self.zoom)) {
             self.cell = cell;
         }
         let (carets, clip, line, scroll) = {
@@ -339,7 +347,7 @@ impl Caret {
             }
         };
         if by != 0. {
-            Settings::update(cx, |s| s.font_size += by);
+            cx.emit(Zoom(by));
         }
     }
 }

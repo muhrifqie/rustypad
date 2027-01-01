@@ -580,7 +580,7 @@ impl PaneGroup {
     pub fn arrange(&mut self, layout: &SerializedLayout, window: &mut Window, cx: &mut Context<Self>) {
         let front = self.active_item_id();
         let mut all: Vec<(Option<String>, Tab)> = Vec::new();
-        for tab in self.panes.drain(..).flat_map(|p| p.tabs) {
+        for tab in self.panes.drain(..).filter(|p| !p.closing).flat_map(|p| p.tabs) {
             if let Some(key) = tab.item.as_ref().map(|i| i.persist_id(cx)) {
                 all.push((key, tab));
             }
@@ -945,6 +945,15 @@ impl PaneGroup {
     /// Every item, pane by pane.
     pub fn items(&self) -> impl Iterator<Item = &dyn PaneItem> {
         self.panes.iter().filter(|p| !p.closing).flat_map(|p| p.tabs.iter().filter_map(|t| t.item.as_deref()))
+    }
+
+    pub fn front_of(&self, pane: PaneId) -> Option<ItemId> {
+        self.pane(pane)?.active
+    }
+
+    /// The item each pane shows.
+    pub fn front_items(&self) -> Vec<&dyn PaneItem> {
+        self.panes.iter().filter(|p| !p.closing).filter_map(|p| p.tabs.iter().find(|t| Some(t.id) == p.active)?.item.as_deref()).collect()
     }
 
     /// The items of one pane with their ids, in tab order.

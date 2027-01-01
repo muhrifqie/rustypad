@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui_kit::*;
 
 use super::{PopupKind, Workspace};
+use crate::guide::{Guide, GuideClosed};
 use crate::keys;
 use crate::notes::Status;
 use crate::palette::{Entry, Palette, PaletteEvent};
@@ -86,6 +87,7 @@ impl Workspace {
             }
         }))
         .on_action(cx.listener(|this, _: &keys::TextMenu, window, cx| this.open_popup(PopupKind::Text(window.mouse_position()), window, cx)))
+        .on_action(cx.listener(|this, _: &keys::ShowGuide, window, cx| this.toggle_guide(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CommandPalette, window, cx| this.open_palette("", window, cx)))
         .on_action(cx.listener(|this, _: &keys::GoToLine, window, cx| this.open_palette(":", window, cx)))
     }
@@ -125,6 +127,7 @@ impl Workspace {
             action("Bagi layar ke kanan", "Tampilan", "", Box::new(keys::SplitRight)),
             action("Bagi layar ke bawah", "Tampilan", "ctrl-shift-\\", Box::new(keys::SplitDown)),
             action("Ke panel sebelah", "Tampilan", "f8", Box::new(keys::NextPane)),
+            action("Panduan pintasan keyboard", "Bantuan", "f1", Box::new(keys::ShowGuide)),
             action("Mode tabel", "Tampilan", "ctrl-shift-t", Box::new(keys::ToggleTable)),
             action("Bungkus kata", "Tampilan", "alt-z", Box::new(keys::ToggleWrap)),
             action("Nomor baris", "Tampilan", "", Box::new(keys::ToggleNumbers)),
@@ -187,6 +190,22 @@ impl Workspace {
             }
         });
         self.palette = Some((palette, sub));
+        cx.notify();
+    }
+
+    fn toggle_guide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guide.take().is_some() {
+            self.focus_editor(window, cx);
+        } else {
+            self.palette = None;
+            let guide = cx.new(|cx| Guide::new(window, cx));
+            let sub = cx.subscribe_in(&guide, window, |this, _, _: &GuideClosed, window, cx| {
+                this.guide = None;
+                this.focus_editor(window, cx);
+                cx.notify();
+            });
+            self.guide = Some((guide, sub));
+        }
         cx.notify();
     }
 
