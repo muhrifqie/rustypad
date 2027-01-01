@@ -70,6 +70,11 @@ pub struct Settings {
     /// Programs on this computer may use the tabs, over HTTP at `api_port`.
     pub api: bool,
     pub api_port: u16,
+    /// Who does the AI's work: "glm", "claude" or "codex"; empty takes the first there is.
+    pub ai_engine: String,
+    pub ai_model: String,
+    /// Passwords are taken out of a text before the AI gets it.
+    pub ai_hide: bool,
     /// The interface's size: 1 is normal, 0 follows `font_size`.
     pub ui_scale: f32,
 }
@@ -113,6 +118,9 @@ impl Default for Settings {
             check_updates: true,
             api: false,
             api_port: 47800,
+            ai_engine: String::new(),
+            ai_model: "glm-5.4".into(),
+            ai_hide: true,
             ui_scale: 1.0,
         }
     }

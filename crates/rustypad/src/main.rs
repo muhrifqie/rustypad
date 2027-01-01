@@ -3,6 +3,8 @@
 //! RustyPad: a text editor built with GPUI, in the look of the rustyfiles family.
 
 mod accounts;
+mod ai;
+mod ai_popup;
 mod api;
 mod block;
 mod calc;
@@ -105,7 +107,7 @@ use gpui_kit::assets::AllAssets as Icons;
 // gpui-kit downloads its icons in a browser; the preview works without a network
 #[cfg(target_family = "wasm")]
 gpui_kit::assets::icon_assets!(Icons, [
-    ALargeSmall, Calculator, Download, ArrowDown, ArrowUp, ArrowUpDown, Asterisk, Ban, BookOpen, Calendar, CaseSensitive, Check,
+    ALargeSmall, Sparkles, Calculator, Download, ArrowDown, ArrowUp, ArrowUpDown, Asterisk, Ban, BookOpen, Calendar, CaseSensitive, Check,
     Cloud, CloudAlert, CloudCheck, CloudOff, CloudUpload, KeyRound, Laptop, LogOut, Mail, ShieldCheck, Trash, RotateCcw, MonitorSmartphone,
     ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, CircleCheck, CircleX, ClipboardPaste,
     Close, Columns2, Command, Copy, Delete, Ellipsis, ExternalLink, Eye, EyeOff, File, FilePlus, FileText,

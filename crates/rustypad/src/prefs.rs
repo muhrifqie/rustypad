@@ -29,11 +29,12 @@ const NAV_FROM: f32 = 820.;
 const ROW_FROM: f32 = 620.;
 const PILL: Spring = Spring::critical(38.);
 
-const SECTIONS: [(&str, IconName); 6] = [
+const SECTIONS: [(&str, IconName); 7] = [
     ("Tampilan", IconName::Palette),
     ("Teks", IconName::ALargeSmall),
     ("Editor", IconName::TextWrap),
     ("Data", IconName::FolderOpen),
+    ("AI", IconName::Sparkles),
     ("API", IconName::SquareTerminal),
     ("Bantuan", IconName::Keyboard),
 ];
@@ -91,6 +92,9 @@ pub struct Prefs {
     focus: FocusHandle,
     scroll: ScrollHandle,
     hex: Entity<InputState>,
+    /// A new key for GLM, until it is saved.
+    glm: Entity<InputState>,
+    engines: Vec<crate::ai::Engine>,
     width: Rc<Cell<Pixels>>,
     tracks: [Rc<Cell<Bounds<Pixels>>>; 3],
     held: Option<Slide>,
@@ -101,7 +105,7 @@ pub struct Prefs {
     sure: Option<(&'static str, Task<()>)>,
     clock: Clock,
     motions: HashMap<&'static str, Motion>,
-    _subs: [Subscription; 3],
+    _subs: [Subscription; 4],
 }
 
 impl EventEmitter<EditFile> for Prefs {}
@@ -116,7 +120,12 @@ impl Prefs {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let now = Settings::get(cx).accent.clone();
         let hex = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB").default_value(now));
+        let glm = cx.new(|cx| InputState::new(window, cx).placeholder("Tempel key di sini").masked(true));
         let subs = [
+            cx.subscribe_in(&glm, window, |this, _, e: &InputEvent, window, cx| match e {
+                InputEvent::PressEnter { .. } => this.keep_glm(window, cx),
+                _ => cx.notify(),
+            }),
             cx.subscribe(&hex, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change)
                     && let Some(color) = this.typed(cx)
@@ -139,6 +148,8 @@ impl Prefs {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             hex,
+            glm,
+            engines: crate::ai::available(),
             width: Rc::default(),
             tracks: std::array::from_fn(|_| Rc::default()),
             held: None,
@@ -149,6 +160,23 @@ impl Prefs {
             motions: HashMap::new(),
             _subs: subs,
         }
+    }
+
+    fn keep_glm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.glm.read(cx).value().to_string();
+        if !key.trim().is_empty() {
+            self.set_glm(&key, "Key GLM disimpan, terkunci untuk akun Windows ini", window, cx);
+        }
+    }
+
+    fn set_glm(&mut self, key: &str, said: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        match crate::ai::set_key(key) {
+            Ok(()) => crate::notice::say(said, crate::sound::Tone::Save, cx),
+            Err(why) => crate::notice::say(why, crate::sound::Tone::Error, cx),
+        }
+        self.glm.update(cx, |i, cx| i.set_value("", window, cx));
+        self.engines = crate::ai::available();
+        cx.notify();
     }
 
     /// The colour in the field, once it is a whole one.
@@ -586,6 +614,41 @@ impl Prefs {
         ]
     }
 
+    fn ai_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use crate::ai::{Engine, MODELS};
+        let (hide, has) = (Settings::get(cx).ai_hide, crate::ai::has_key());
+        let found: Vec<&str> = self.engines.iter().filter(|e| **e != Engine::Glm).map(|e| e.label()).collect();
+        let found = if found.is_empty() { "Belum ada. Claude dan Codex dikenali otomatis kalau terpasang".to_string() } else { format!("{} ditemukan, memakai login yang sudah ada", found.join(" dan ")) };
+        let typed = !self.glm.read(cx).value().trim().is_empty();
+        let focused = self.glm.read(cx).focus_handle(cx).is_focused(window);
+        let hint = if has { "Tersimpan dan terkunci di PC ini. Tempel yang baru untuk mengganti" } else { "Dari z.ai. Disimpan terkunci di PC ini, tidak ikut sinkron" };
+        vec![
+            self.row("Perintah AI", "Pilih teks lalu tulis perintahnya. Hasil tampil dulu sebelum mengganti teks", false, cx, |_, _| kbd_hint("ctrl-i").flex_none().into_any_element()),
+            self.row("Key GLM", hint, false, cx, |this, cx| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(ui(8.))
+                    .child(float::field(focused, false, cx).flex_none().w(ui(190.)).child(Input::new(&this.glm).small().appearance(false).bordered(false).focus_bordered(false).w_full().text_size(ui(TEXT))))
+                    .child(float::button("glm-save", "Simpan", true, typed, cx).when(typed, |d| d.on_click(cx.listener(|this, _, window, cx| this.keep_glm(window, cx)))))
+                    .when(has, |d| d.child(float::button("glm-drop", "Hapus", false, true, cx).on_click(cx.listener(|this, _, window, cx| this.set_glm("", "Key GLM dihapus", window, cx)))))
+                    .into_any_element()
+            }),
+            self.row("Model GLM", "Nama model lain bisa ditulis di berkas pengaturan (ai_model)", false, cx, |this, cx| {
+                this.segments("ai-model", 76., &MODELS, |v, s| s.ai_model == *v, |s, v| s.ai_model = v.into(), cx)
+            }),
+            self.row("AI di PC ini", found, false, cx, |_, cx| {
+                float::button("ai-look", "Cari lagi", false, true, cx)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.engines = crate::ai::available();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }),
+            self.row("Sembunyikan password dari AI", "Diganti penanda sebelum dikirim, lalu dikembalikan di hasilnya", false, cx, |this, cx| this.switch("ai-hide", hide, |s| s.ai_hide ^= true, cx)),
+        ]
+    }
+
     fn api_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = Settings::get(cx).api;
         let state = cx.try_global::<Api>().cloned().unwrap_or_default();
@@ -707,7 +770,7 @@ impl Render for Prefs {
         }
         let here = self.here();
         let nav = (self.width.get() >= ui(NAV_FROM)).then(|| self.render_nav(here, cx));
-        let cards = [self.look(window, cx), self.type_rows(cx), self.editor_rows(cx), self.data_rows(cx), self.api_rows(cx), self.help_rows(cx)];
+        let cards = [self.look(window, cx), self.type_rows(cx), self.editor_rows(cx), self.data_rows(cx), self.ai_rows(window, cx), self.api_rows(cx), self.help_rows(cx)];
         let sections = cards.into_iter().zip(SECTIONS).enumerate().map(|(i, (rows, (title, glyph)))| {
             div().w_full().flex().flex_none().justify_center().px(ui(20.)).when(i == 0, |d| d.pt(ui(14.))).pb(ui(if i + 1 == SECTIONS.len() { 28. } else { 8. })).child(
                 div()

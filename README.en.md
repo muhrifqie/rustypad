@@ -34,6 +34,7 @@ Since 0.4.0, new versions are announced in the status bar and installed with one
 - **Table mode.** Text separated by `|`, tab, `;`, `,` or `:` shows as a table with copyable columns.
 - **Sums in the text.** Write `coffee 2 x 15.000` and press F9 to get `= 30.000` behind it. Numbers are Indonesian: dots for thousands, a comma for decimals.
 - **Checklists, printing and random passwords.**
+- **AI commands.** Select text, press Ctrl+I and say what you want: "sort by price", "make it a table". The result is shown before it replaces anything. Works with GLM (your own key) or with Claude and Codex if installed. Recognised passwords are swapped for markers before sending. See the [guide](docs/ai.md) (in Indonesian).
 - **Local API.** Scripts on the same PC can read and change tabs, take the next account from a list, or run the text tools over HTTP. Off by default and protected by a token. See the [guide](docs/api.md) (in Indonesian).
 - **Covered passwords.** Ctrl+Alt+X hides passwords on screen, for example while sharing it. They can still be copied.
 - **Live Markdown preview** beside the text.
@@ -77,6 +78,7 @@ Press F1 in the app for a visual guide.
 | Ctrl+Shift+M / Ctrl+Alt+M | Markdown preview / Minimap |
 | Ctrl+Alt+X / Ctrl+Alt+L | Cover passwords / Lock tab |
 | F11 / Ctrl+Alt+T | Focus mode / Always on top |
+| Ctrl+I | AI command |
 | Ctrl+Alt+I | Text statistics |
 | Ctrl++ / Ctrl+- / Ctrl+0 | Text size |
 | Ctrl+Shift+P | All commands |

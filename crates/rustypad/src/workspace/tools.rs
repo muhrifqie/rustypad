@@ -10,6 +10,7 @@ use crate::keys;
 use crate::prefs::{EditFile, Prefs, PrefsItem};
 use crate::notes::Status;
 use crate::palette::{Entry, Palette, PaletteEvent};
+use crate::ai_popup::{self, AiEvent, AiPopup};
 use crate::share_popup::{Goods, ShareClosed, SharePopup};
 use crate::text_tools::Tool;
 
@@ -97,6 +98,7 @@ impl Workspace {
             #[cfg(not(windows))]
             let _ = (this, window, cx);
         }))
+        .on_action(cx.listener(|this, _: &keys::AskAi, window, cx| this.open_ai(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CheckUpdate, window, cx| this.step_update(window, cx)))
         .on_action(cx.listener(|this, _: &keys::ToggleBookmark, window, cx| {
             if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {
@@ -195,6 +197,7 @@ impl Workspace {
             action("Teks cepat…", "Edit", "ctrl-alt-v", Box::new(keys::QuickTexts)),
             action("Simpan pilihan jadi teks cepat…", "Edit", "", Box::new(keys::KeepQuick)),
             action("Sisipkan tanggal dan jam", "Edit", "f5", Box::new(keys::InsertDate)),
+            action("Perintah AI…", "Alat teks", "ctrl-i", Box::new(keys::AskAi)),
             action("Centang daftar", "Edit", "ctrl-enter", Box::new(keys::ToggleCheck)),
             action("Buat password acak", "Edit", "ctrl-alt-g", Box::new(keys::MakePassword)),
             action("Cek pembaruan", "Bantuan", "", Box::new(keys::CheckUpdate)),
@@ -331,6 +334,55 @@ impl Workspace {
             cx.notify();
         });
         self.share = Some((popup, sub));
+        cx.notify();
+    }
+
+    /// The popup that changes the selection, or the whole text, by an order in words.
+    fn open_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab(cx).filter(|_| self.ai.is_none()) else { return };
+        (self.palette, self.guide) = (None, None);
+        let goods = {
+            let t = tab.read(cx);
+            let (text, selection) = (t.state.read(cx).text(), t.state.read(cx).selected_range());
+            let part = !selection.is_empty();
+            let range = if part { selection } else { 0..text.len() };
+            ai_popup::Goods { text: text.slice(range.clone()).to_string(), range, part, locked: t.is_locked() }
+        };
+        let popup = cx.new(|cx| AiPopup::new(goods, window, cx));
+        let sub = cx.subscribe_in(&popup, window, move |this, popup, e: &AiEvent, window, cx| {
+            match e {
+                AiEvent::Close => {}
+                AiEvent::Prefs => {
+                    this.ai = None;
+                    this.open_prefs(window, cx);
+                    return cx.notify();
+                }
+                AiEvent::Apply(new) => {
+                    let (range, old) = { let g = &popup.read(cx).goods; (g.range.clone(), g.text.clone()) };
+                    let same = { let t = tab.read(cx).state.read(cx).text(); range.end <= t.len() && t.slice(range.clone()).to_string() == old };
+                    // (another program or the API may have changed it meanwhile)
+                    if !same {
+                        return this.toast("Teksnya sudah berubah", "Pakai tombol Ke tab baru supaya tidak ada yang tertimpa.", true, cx);
+                    }
+                    let select = range.start..range.start + new.len();
+                    tab.update(cx, |t, cx| t.swap(range, new.clone(), select, window, cx));
+                    crate::notice::say("Teks diganti. Ctrl+Z mengembalikan", crate::sound::Tone::Save, cx);
+                }
+                AiEvent::NewTab(new) => {
+                    this.new_tab(window, cx);
+                    if let Some(tab) = this.active_tab(cx) {
+                        tab.update(cx, |t, cx| {
+                            t.rename("Hasil AI".into(), cx);
+                            t.fill(new.clone(), window, cx);
+                        });
+                    }
+                }
+            }
+            this.ai = None;
+            this.focus_editor(window, cx);
+            cx.notify();
+        });
+        self.ai = Some((popup, sub));
         cx.notify();
     }
 

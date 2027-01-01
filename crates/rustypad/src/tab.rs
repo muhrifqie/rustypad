@@ -817,6 +817,11 @@ impl EditorTab {
         self.changed(window, cx);
     }
 
+    /// `text` in the place of `range`, as one step to undo.
+    pub fn swap(&mut self, range: Range<usize>, text: String, select: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(Edit { range, text, select }, window, cx);
+    }
+
     /// An edit the user did not make: the caret stays at its text.
     #[cfg(windows)]
     pub fn edit_from_outside(&mut self, range: Range<usize>, text: String, window: &mut Window, cx: &mut Context<Self>) {

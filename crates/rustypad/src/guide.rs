@@ -66,6 +66,7 @@ pub const GROUPS: [Group; 9] = [
         ("alt-down", "Pindah ke bawah"),
         ("ctrl-j", "Gabungkan baris"),
         ("f9", "Hitung"),
+        ("ctrl-i", "Perintah AI"),
         ("ctrl-enter", "Centang daftar"),
         ("ctrl-/", "Jadikan komentar"),
         ("ctrl-shift-u", "HURUF BESAR"),
