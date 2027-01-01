@@ -706,6 +706,7 @@ impl Workspace {
     fn sync_backdrop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let theme = Theme::get(cx);
         let (look, dark) = (theme.look, theme.look.palette.dark);
+        tell_dwm(hwnd_of(window), dark);
         let want_glass = look.glass && Glass::AVAILABLE;
         let (hg, freeze) = (theme.sources.rf.hg, theme.sources.rf.hg_freeze_behind);
         if want_glass && self.glass_look != Some((hg, freeze)) {
@@ -888,6 +889,20 @@ fn file_name(p: &Path) -> String {
 
 fn documents_dir() -> PathBuf {
     std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Documents")).filter(|d| d.is_dir()).unwrap_or_default()
+}
+
+/// Mica and Acrylic are dark or light as DWM believes the window is, which is Windows' own mode until it is told.
+fn tell_dwm(hwnd: isize, dark: bool) {
+    #[cfg(windows)]
+    if hwnd != 0 {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+        let on = i32::from(dark);
+        // SAFETY: DWM reads one BOOL for the duration of the call.
+        let _ = unsafe { DwmSetWindowAttribute(HWND(hwnd as _), DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const on).cast(), 4) };
+    }
+    #[cfg(not(windows))]
+    let _ = (hwnd, dark);
 }
 
 /// The window's HWND (0 elsewhere or without one).

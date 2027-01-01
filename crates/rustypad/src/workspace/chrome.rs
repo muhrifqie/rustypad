@@ -31,6 +31,16 @@ const ENCODINGS: [Encoding; 5] = [Encoding::Utf8, Encoding::Utf8Bom, Encoding::U
 const EOLS: [(Eol, &str); 3] = [(Eol::CrLf, "Windows (CRLF)"), (Eol::Lf, "Unix (LF)"), (Eol::Cr, "Mac lama (CR)")];
 const THEMES: [(&str, &str); 5] =
     [("inherit", "Ikuti RustyFiles"), ("system", "Ikuti Windows"), ("light", "Terang"), ("dark", "Gelap"), ("black", "Hitam")];
+const BACKDROPS: [(&str, &str); 6] = [
+    ("inherit", "Ikuti RustyFiles"),
+    ("solid", "Polos"),
+    ("mica", "Mica"),
+    ("micaalt", "Mica pekat"),
+    ("acrylic", "Akrilik (buram)"),
+    ("glass", "Kaca (HyperGlass)"),
+];
+/// How much of the window's own colour lies over the material (`Settings::tint`).
+const TINTS: [(i32, &str); 4] = [(-1, "Bawaan"), (20, "Bening"), (50, "Sedang"), (85, "Pekat")];
 const MENUS: [(PopupKind, &str); 6] = [
     (PopupKind::File, "Berkas"),
     (PopupKind::Edit, "Edit"),
@@ -73,6 +83,7 @@ impl Workspace {
             (t.format(), t.language(), t.focus_handle(cx))
         };
         let settings = Settings::get(cx).clone();
+        let (backdrop, own_tint) = (settings.backdrop.clone(), settings.tint);
         let weak = cx.weak_entity();
         let tabs: Vec<(PaneId, ItemId, SharedString, bool)> = {
             let panes = self.panes.read(cx);
@@ -145,6 +156,22 @@ impl Workspace {
                                 PopupMenuItem::new(label)
                                     .checked(settings.theme == key)
                                     .on_click(move |_, _, cx| Settings::update(cx, |s| s.theme = key.into())),
+                            )
+                        })
+                    })
+                    .submenu("Latar jendela", window, cx, move |m, _, _| {
+                        let m = BACKDROPS.into_iter().fold(m, |m, (key, label)| {
+                            m.item(
+                                PopupMenuItem::new(label)
+                                    .checked(backdrop == key)
+                                    .on_click(move |_, _, cx| Settings::update(cx, |s| s.backdrop = key.into())),
+                            )
+                        });
+                        TINTS.into_iter().fold(m.separator().label("Kepekatan"), |m, (tint, label)| {
+                            m.item(
+                                PopupMenuItem::new(label)
+                                    .checked(own_tint == tint)
+                                    .on_click(move |_, _, cx| Settings::update(cx, |s| s.tint = tint)),
                             )
                         })
                     }),

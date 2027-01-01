@@ -77,7 +77,7 @@ gpui_kit::assets::icon_assets!(Icons, [
     Maximize, Mic, Minimize, Minus, Moon, Palette, PanelBottom, PanelBottomOpen, PanelLeft, PanelLeftClose,
     PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Pilcrow, Plus, Puzzle, Redo2, RefreshCw,
     Replace, Rows2, Save, SaveAll, Scissors, Search, Settings, SortAscending, SortDescending, Square,
-    SquareTerminal, SquareX, Star, StarFill, Sun, TextWrap, TriangleAlert, Undo2, User, WholeWord, WindowClose,
+    SquareTerminal, SquareX, Star, StarFill, Sun, TextWrap, TriangleAlert, Undo2, User, WholeWord, WindowClose, X,
     WindowMaximize, WindowMinimize, WindowRestore, ZoomIn, ZoomOut
 ]);
 

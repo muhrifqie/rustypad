@@ -253,7 +253,8 @@ impl Theme {
             self.terminal.cursor = a;
             self.terminal.selection = Hsla { a: 0.30, ..a };
         }
-        let surface = settings.own_tint().unwrap_or(self.sources.rf.hg[4]);
+        // long texts are read here: never thinner than this unless the tint was picked
+        let surface = settings.own_tint().unwrap_or(self.sources.rf.hg[4].max(85));
         let p = &mut look.palette;
         if self.glass_shown {
             // Over HyperGlass the washes are the veil, at rustyfiles' strength (its HyperGlass "surface wash" default,
