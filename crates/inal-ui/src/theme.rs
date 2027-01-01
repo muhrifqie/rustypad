@@ -377,6 +377,11 @@ pub fn apply_kit(cx: &mut App) {
         kit.font_family = fonts.ui_family.clone();
         kit.mono_font_family = fonts.mono_family.clone();
         kit::apply_to_kit(&look, &mut kit.colors);
+        let p = &look.palette;
+        let editor = &mut Arc::make_mut(&mut kit.highlight_theme).style;
+        editor.editor_active_line = Some(Hsla { a: if p.dark { 0.07 } else { 0.05 }, ..p.text });
+        editor.editor_gutter_background = Some(Hsla { a: 0.025, ..p.text });
+        editor.editor_invisible = Some(Hsla { a: 0.28, ..p.text });
     });
 }
 

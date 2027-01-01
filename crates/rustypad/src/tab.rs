@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{
-    Copy, Cut, Editor, EditorState, Escape, IndentInline, Input, InputEvent, InputState, OutdentInline, Paste, Redo, Replace, Rope,
+    Copy, Cut, Editor, EditorState, Escape, GutterStyle, IndentInline, Input, InputEvent, InputState, OutdentInline, Paste, Redo, Replace, Rope,
     Search, SelectAll, Undo,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,6 +16,7 @@ use inal_ui::{Settings, Theme};
 
 use crate::document::{self, Encoding, Format, Loaded, Stamp};
 use crate::keys::{FindNext, FindPrev};
+use crate::motion::unfold;
 
 pub struct EditorTab {
     pub state: Entity<EditorState>,
@@ -23,6 +24,8 @@ pub struct EditorTab {
     /// The number in "Tanpa judul 2", for a tab that has no file yet.
     number: usize,
     format: Format,
+    /// The format the file on disk has.
+    saved_format: Format,
     stamp: Option<Stamp>,
     /// The text as it is on disk. A rope shares its pieces, so this is not a second copy.
     saved: Rope,
@@ -63,9 +66,9 @@ impl EditorTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (wrap, numbers) = {
+        let (wrap, numbers, spaces) = {
             let s = Settings::get(cx);
-            (s.word_wrap, s.line_numbers)
+            (s.word_wrap, s.line_numbers, s.show_spaces)
         };
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -75,6 +78,7 @@ impl EditorTab {
                 .auto_close(false)
                 .soft_wrap(wrap)
                 .line_number(numbers)
+                .show_whitespaces(spaces)
                 .default_value(text)
         });
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Cari"));
@@ -99,13 +103,14 @@ impl EditorTab {
                 }
             }),
             cx.observe_global_in::<Settings>(window, |this, window, cx| {
-                let (wrap, numbers) = {
+                let (wrap, numbers, spaces) = {
                     let s = Settings::get(cx);
-                    (s.word_wrap, s.line_numbers)
+                    (s.word_wrap, s.line_numbers, s.show_spaces)
                 };
                 this.state.update(cx, |s, cx| {
                     s.set_soft_wrap(wrap, window, cx);
                     s.set_line_number(numbers, window, cx);
+                    s.set_show_whitespaces(spaces, window, cx);
                 });
             }),
             cx.observe_global::<Theme>(|_, cx| cx.notify()),
@@ -116,6 +121,7 @@ impl EditorTab {
             path,
             number,
             format,
+            saved_format: format,
             stamp,
             saved,
             dirty: false,
@@ -144,6 +150,13 @@ impl EditorTab {
         self.format
     }
 
+    /// How the file is written from the next save on. A file on disk counts as changed by it.
+    pub fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
+        self.format = format;
+        self.refresh_dirty(cx);
+        cx.notify();
+    }
+
     pub fn stamp(&self) -> Option<Stamp> {
         self.stamp
     }
@@ -159,7 +172,7 @@ impl EditorTab {
 
     fn refresh_dirty(&mut self, cx: &mut Context<Self>) {
         let text = self.state.read(cx).text();
-        let dirty = text.len() != self.saved.len() || *text != self.saved;
+        let dirty = (self.path.is_some() && self.format != self.saved_format) || text.len() != self.saved.len() || *text != self.saved;
         if dirty != self.dirty {
             self.dirty = dirty;
             cx.notify();
@@ -181,6 +194,7 @@ impl EditorTab {
                 let was = this.format.encoding;
                 this.path = Some(path);
                 this.format = format;
+                this.saved_format = format;
                 this.stamp = stamp;
                 this.saved = text;
                 this.refresh_dirty(cx);
@@ -422,9 +436,14 @@ impl Focusable for EditorTab {
 
 impl Render for EditorTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let find = self.find_open.then(|| self.render_find(window, cx));
+        let find = self.find_open.then(|| {
+            let bar = self.render_find(window, cx);
+            unfold(("find", self.replace_mode as usize), bar, if self.replace_mode { 75. } else { 41. }, cx)
+        });
         let theme = Theme::get(cx);
         let fonts = &theme.fonts;
+        let p = theme.palette();
+        let gutter = GutterStyle::default().with_gap(px(14.)).with_line_number_color(p.text_tertiary).with_active_line_number_color(p.accent);
         div()
             .size_full()
             .flex()
@@ -446,6 +465,7 @@ impl Render for EditorTab {
                         .appearance(false)
                         .bordered(false)
                         .h(relative(1.))
+                        .gutter_style(gutter)
                         .font(fonts.mono(FontWeight::NORMAL, FontStyle::Normal))
                         .text_size(px(fonts.mono_size))
                         .line_height(relative(fonts.line_height))

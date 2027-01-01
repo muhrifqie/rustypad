@@ -3,36 +3,8 @@
 use crate::SplitDirection;
 use crate::tree::Rect;
 
-pub(crate) const TAB_MIN: f32 = 76.0;
-pub(crate) const TAB_MAX: f32 = 210.0;
-
-/// Fits tab widths into `avail` pixels with `gap` between tabs: the widest give way first, so short titles keep their
-/// size, and none goes below `TAB_MIN` (the bar then scrolls).
-pub(crate) fn fit(widths: &[f32], avail: f32, gap: f32) -> Vec<f32> {
-    let n = widths.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let budget = avail - gap * (n - 1) as f32;
-    if widths.iter().sum::<f32>() <= budget {
-        return widths.to_vec();
-    }
-    let mut sorted = widths.to_vec();
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let mut remaining = budget;
-    let mut cap = 0.0;
-    for (k, w) in sorted.iter().enumerate() {
-        let fair = remaining / (n - k) as f32;
-        if *w <= fair {
-            remaining -= w;
-            cap = *w;
-        } else {
-            cap = fair;
-            break;
-        }
-    }
-    widths.iter().map(|w| w.min(cap).max(TAB_MIN)).collect()
-}
+pub(crate) const TAB_MIN: f32 = 84.0;
+pub(crate) const TAB_MAX: f32 = 240.0;
 
 /// The x of each tab when laid one after another with `gap` between them.
 #[cfg(test)]
@@ -94,23 +66,9 @@ pub(crate) fn zone_rect(rect: Rect, zone: Zone) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use super::{TAB_MIN, Zone, fit, insert_index, positions, zone, zone_rect};
+    use super::{Zone, insert_index, positions, zone, zone_rect};
     use crate::SplitDirection;
     use crate::tree::Rect;
-
-    #[test]
-    fn fit_leaves_room_alone() {
-        assert_eq!(fit(&[100.0, 120.0], 1000.0, 2.0), vec![100.0, 120.0]);
-    }
-
-    #[test]
-    fn fit_trims_the_widest_first() {
-        let w = fit(&[100.0, 200.0, 200.0], 402.0, 1.0);
-        assert_eq!(w[0], 100.0);
-        assert!((w[1] - 150.0).abs() < 0.01 && (w[2] - 150.0).abs() < 0.01, "{w:?}");
-        let tiny = fit(&[150.0; 10], 300.0, 0.0);
-        assert!(tiny.iter().all(|w| *w == TAB_MIN));
-    }
 
     #[test]
     fn insertion_follows_centres() {

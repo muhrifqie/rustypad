@@ -43,6 +43,8 @@ pub struct Settings {
     /// Long lines wrap at the window's edge.
     pub word_wrap: bool,
     pub line_numbers: bool,
+    /// Spaces and tabs are drawn.
+    pub show_spaces: bool,
 }
 
 /// The terminal's default font. Cascadia Mono ships with Windows Terminal; a Mac has none of the Windows fonts, and a
@@ -60,8 +62,8 @@ impl Default for Settings {
             animations: INHERIT.into(),
             language: INHERIT.into(),
             font_family: DEFAULT_MONO_FONT.into(),
-            font_size: 13.0,
-            line_height: 1.3,
+            font_size: 14.0,
+            line_height: 1.4,
             font_weight: "normal".into(),
             ui_font_family: String::new(),
             terminal_opacity: 0.72,
@@ -70,6 +72,7 @@ impl Default for Settings {
             font_ligatures: false,
             word_wrap: true,
             line_numbers: true,
+            show_spaces: false,
         }
     }
 }

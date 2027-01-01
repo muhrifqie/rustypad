@@ -27,7 +27,6 @@ use inal_ui::Theme;
 use inal_ui::icons::{IconName, icon};
 use inal_ui::look::Palette;
 use inal_ui::motion::{Clock, Motion, Spring, springs};
-use inal_ui::t;
 use inal_ui::widgets::icon_button;
 
 pub use geom::Zone;
@@ -35,7 +34,7 @@ pub use serial::{SerializedLayout, SerializedNode};
 pub use tree::{Axis, PaneId};
 
 use element::{Chrome, Geometry, PaneChild, PaneLayoutElement};
-use geom::{TAB_MAX, TAB_MIN, fit, insert_index, zone, zone_rect};
+use geom::{TAB_MAX, TAB_MIN, insert_index, zone, zone_rect};
 use tree::{DividerKey, Rect, Tree, neighbor};
 
 /// Something a pane shows in a tab (a terminal, the settings page). The app wraps its views into this.
@@ -271,8 +270,9 @@ pub struct DraggedTab {
 
 // sizes, in pixels
 const BAR_H: f32 = 34.0;
-const TAB_H: f32 = 26.0;
-const TAB_TOP: f32 = 4.0;
+/// The tabs stand on the content: nothing between them and the bar's lower edge.
+const TAB_H: f32 = 31.0;
+const TAB_TOP: f32 = 3.0;
 const TAB_GAP: f32 = 2.0;
 const BAR_PAD: f32 = 6.0;
 const BTN: f32 = 24.0;
@@ -1446,12 +1446,17 @@ impl PaneGroup {
             g.size_of(id).map(|r| r.w).or(g.bounds.map(|b| b.w)).unwrap_or(800.0)
         };
         let zoom_btn = f.multi || self.zoomed.is_some();
-        let avail = bar_w - 2.0 * BAR_PAD - (2.0 * BTN + 6.0) - if zoom_btn { BTN + 6.0 } else { 0.0 };
+        let mut avail = bar_w - 2.0 * BAR_PAD - (2.0 * BTN + 6.0) - if zoom_btn { BTN + 6.0 } else { 0.0 };
 
         let pane = &mut self.panes[idx];
         // settled layout: live tabs fitted, closing ones 0 wide
         let live_w: Vec<f32> = pane.tabs.iter().zip(&natural).filter(|(t, _)| t.live()).map(|(_, w)| *w).collect();
-        let mut fitted = fit(&live_w, avail.max(TAB_MIN), TAB_GAP).into_iter();
+        // names stay readable: tabs that don't fit are scrolled, with two arrows, not squeezed
+        let crowded = live_w.iter().map(|w| w + TAB_GAP).sum::<f32>() - TAB_GAP > avail;
+        if crowded {
+            avail -= 2.0 * BTN;
+        }
+        let mut fitted = live_w.into_iter();
         let mut xs = Vec::with_capacity(pane.tabs.len());
         let mut ws = Vec::with_capacity(pane.tabs.len());
         let mut x = 0.0;
@@ -1555,7 +1560,8 @@ impl PaneGroup {
         if active_pos.is_some() {
             let px_ = BAR_PAD - scroll + pane.pill_x.value(now);
             let pw = pane.pill_w.value(now).max(0.0);
-            let fill = if is_active { p.tab_active } else { Hsla { a: p.tab_active.a * 0.6, ..p.tab_active } };
+            let ground = Theme::get(cx).terminal_background();
+            let fill = if is_active { ground } else { Hsla { a: ground.a * 0.6, ..ground } };
             strip = strip.child(
                 div()
                     .absolute()
@@ -1563,21 +1569,13 @@ impl PaneGroup {
                     .left(px(px_))
                     .w(px(pw))
                     .h(px(TAB_H))
-                    .rounded(px(7.))
+                    .rounded_t(px(7.))
+                    .overflow_hidden()
                     .bg(fill)
-                    .border_1()
-                    .border_color(Hsla { a: p.border.a * if is_active { 1.0 } else { 0.5 }, ..p.border })
-                    .when(is_active, |d| d.shadow_sm())
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(-1.))
-                            .left(px((pw - 16.0).max(0.0) / 2.0))
-                            .w(px(16.))
-                            .h(px(2.))
-                            .rounded(px(1.))
-                            .bg(Hsla { a: f.accent_alpha * if is_active { 1.0 } else { 0.35 }, ..p.accent }),
-                    ),
+                    .child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(Hsla {
+                        a: f.accent_alpha * if is_active { 1.0 } else { 0.35 },
+                        ..p.accent
+                    })),
             );
         }
 
@@ -1606,8 +1604,8 @@ impl PaneGroup {
                 .items_center()
                 .gap(px(6.))
                 .pl(px(10.))
-                .pr(px(4.))
-                .rounded(px(7.))
+                .pr(px(6.))
+                .rounded_t(px(7.))
                 .overflow_hidden()
                 .text_size(px(LABEL))
                 .text_color(fg)
@@ -1645,7 +1643,7 @@ impl PaneGroup {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             // a click, not a mouse up: a selection or a dragged tab let go here must not close it
                             .on_click(cx.listener(move |this, _, window, cx| this.close_item(id, item, false, window, cx)))
-                            .tooltip(|window, cx| inal_ui::widgets::tooltip(t!("Close tab").into(), None, window, cx)),
+                            .tooltip(|window, cx| inal_ui::widgets::tooltip("Tutup tab".into(), None, window, cx)),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1689,11 +1687,38 @@ impl PaneGroup {
                 });
             }
             strip = strip.child(tab);
+            // a thin line between two tabs that are both at rest
+            if !selected && t.live() && self.next_live(idx, t.id).is_some_and(|n| pane.active != Some(n)) {
+                strip = strip.child(
+                    div().absolute().top(px(TAB_TOP + (TAB_H - 14.0) / 2.0)).left(px(tx + tw + TAB_GAP / 2.0 - 0.5)).w(px(1.)).h(px(14.)).bg(p.divider),
+                );
+            }
         }
         bar = bar.child(strip);
 
         // "+" and its menu arrow, right after the tabs
-        let plus_x = (tabs_end + 2.0).min(bar_w - BAR_PAD - 2.0 * BTN - if zoom_btn { BTN + 6.0 } else { 0.0 });
+        let plus_x = (tabs_end + 2.0).min(bar_w - BAR_PAD - if crowded { 4.0 } else { 2.0 } * BTN - if zoom_btn { BTN + 6.0 } else { 0.0 });
+        let scroller = |name: &'static str, glyph: IconName, tip: &'static str, by: f32, off: bool| {
+            let weak = weak.clone();
+            icon_button((name, id.0), glyph).size(px(BTN)).tooltip(tip).disabled(off).on_click(move |_, _, cx| {
+                weak.update(cx, |this, cx| {
+                    let (now, animate) = (this.now(), Theme::get(cx).animate());
+                    if let Some(p) = this.pane_mut(id) {
+                        p.scroll.set_target(p.scroll.target() + by, now, animate);
+                        p.wheeled_at = p.active;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+        };
+        let arrows = crowded.then(|| {
+            let step = (avail * 0.7).max(TAB_MIN);
+            [
+                scroller("tabs-left", IconName::ChevronLeft, "Geser ke kiri", -step, scroll_to <= 0.5),
+                scroller("tabs-right", IconName::ChevronRight, "Geser ke kanan", step, scroll_to >= total - avail - 0.5),
+            ]
+        });
         let w1 = weak.clone();
         let w2 = weak.clone();
         bar = bar.child(
@@ -1703,11 +1728,12 @@ impl PaneGroup {
                 .left(px(plus_x.max(BAR_PAD)))
                 .flex()
                 .items_center()
+                .children(arrows.into_iter().flatten())
                 .child(
                     icon_button(("tab-new", id.0), IconName::Plus)
                         .size(px(BTN))
-                        .tooltip(t!("New tab"))
-                        .keys("ctrl-shift-t")
+                        .tooltip("Tab baru")
+                        .keys("ctrl-n")
                         .on_click(move |_, window, cx| {
                             w1.update(cx, |this, cx| this.request_new_tab(id, window, cx)).ok();
                         }),
@@ -1715,7 +1741,7 @@ impl PaneGroup {
                 .child(
                     icon_button(("tab-menu", id.0), IconName::ChevronDown)
                         .size(px(BTN - 6.0))
-                        .tooltip(t!("New tab options"))
+                        .tooltip("Daftar tab")
                         .on_click(move |e, window, cx| {
                             let position = e.position();
                             w2.update(cx, |this, cx| {
@@ -1735,7 +1761,7 @@ impl PaneGroup {
                     icon_button(("tab-zoom", id.0), if zoomed { IconName::Minimize2 } else { IconName::Maximize2 })
                         .size(px(BTN))
                         .active(zoomed)
-                        .tooltip(if zoomed { t!("Restore pane") } else { t!("Maximize pane") })
+                        .tooltip(if zoomed { "Kembalikan panel" } else { "Perbesar panel" })
                         .on_click(move |_, window, cx| {
                             w3.update(cx, |this, cx| {
                                 this.activate_pane(id, window, cx);
@@ -1747,6 +1773,13 @@ impl PaneGroup {
             );
         }
         bar.into_any_element()
+    }
+
+    /// The tab right of `item` that is not closing.
+    fn next_live(&self, idx: usize, item: ItemId) -> Option<ItemId> {
+        let tabs = &self.panes[idx].tabs;
+        let pos = self.panes[idx].pos(item)?;
+        tabs[pos + 1..].iter().find(|t| t.live()).map(|t| t.id)
     }
 
     fn request_new_tab(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1772,7 +1805,8 @@ impl Render for PaneGroup {
         let theme = Theme::get(cx);
         let animate = theme.animate();
         let palette = *theme.palette();
-        let bar_bg = theme.terminal_background();
+        // the bar is part of the frame around the text, so the active tab stands out as one piece with its content
+        let bar_bg = Hsla { a: 0.0, ..palette.window_bg };
         let chrome = Chrome {
             bg: theme.terminal_background(),
             divider: palette.divider,
@@ -1829,7 +1863,7 @@ impl Render for PaneGroup {
             palette,
             bar_bg,
             unzoomed_opacity: (1.0 - z).clamp(0.0, 1.0),
-            accent_alpha: if multi { 0.9 } else { 0.0 },
+            accent_alpha: 1.0,
         };
 
         // panes, the zoomed one last so it draws on top

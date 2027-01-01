@@ -5,6 +5,7 @@
 mod document;
 mod glass;
 mod keys;
+mod motion;
 mod state;
 mod tab;
 #[cfg(test)]

@@ -5,7 +5,10 @@ use gpui_kit::*;
 
 actions!(
     rustypad,
-    [NewTab, OpenFile, Save, SaveAs, CloseTab, NextTab, PrevTab, FindNext, FindPrev, ToggleWrap, ZoomIn, ZoomOut, ZoomReset]
+    [
+        NewTab, OpenFile, Save, SaveAs, SaveAll, CloseTab, NextTab, PrevTab, Quit, FindNext, FindPrev, ToggleWrap, ToggleNumbers,
+        ToggleSpaces, ZoomIn, ZoomOut, ZoomReset
+    ]
 );
 
 pub const CONTEXT: &str = "Workspace";
@@ -18,6 +21,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-o", OpenFile, ctx),
         KeyBinding::new("ctrl-s", Save, ctx),
         KeyBinding::new("ctrl-shift-s", SaveAs, ctx),
+        KeyBinding::new("ctrl-alt-s", SaveAll, ctx),
         KeyBinding::new("ctrl-w", CloseTab, ctx),
         KeyBinding::new("ctrl-f4", CloseTab, ctx),
         KeyBinding::new("ctrl-tab", NextTab, ctx),

@@ -1,29 +1,30 @@
 //! The window: title bar, tabs, status bar, and everything that touches files. Nothing here waits for the disk on the UI
 //! thread.
 
+mod chrome;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use inal_panes::{ItemId, PaneGroup, PaneGroupEvent, PaneId};
-use inal_ui::icons::{IconName, icon};
+use inal_ui::icons::IconName;
 use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, SettingsError, Theme};
 
 use crate::document::{self, Stamp};
 use crate::glass::{Glass, Poll};
 use crate::keys;
+use crate::motion::{Enter, enter};
 use crate::state::{Rect, SavedWindow, State};
 use crate::tab::{EditorTab, SaveNote, TabItem};
+pub(crate) use chrome::{Popup, PopupKind};
 
 pub const LOGO: &str = "rustypad/icon.svg";
 
-const STATUS_HEIGHT: f32 = 24.;
-const TITLE_LEFT_PAD: f32 = 12.;
-const CAPTION_BUTTONS_W: f32 = 3. * 34.;
-const DEFAULT_FONT_SIZE: f32 = 13.;
+const STATUS_HEIGHT: f32 = 26.;
+const DEFAULT_FONT_SIZE: f32 = 14.;
 
 /// What happens once a file is saved.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +32,8 @@ pub(crate) enum After {
     Stay,
     CloseTab(PaneId, ItemId),
     Quit,
+    /// Go on with the next unsaved file.
+    SaveRest,
 }
 
 /// A question over the window; the keyboard is its until it is answered.
@@ -54,6 +57,9 @@ pub struct Workspace {
     tab_subs: Vec<(EntityId, Subscription)>,
     focus_handle: FocusHandle,
     pub(crate) question: Option<Question>,
+    pub(crate) popup: Option<Popup>,
+    /// What the taskbar shows.
+    window_title: String,
     pub(crate) toasts: Vec<Toast>,
     next_toast: u64,
     next_untitled: usize,
@@ -98,6 +104,8 @@ impl Workspace {
             tab_subs: Vec::new(),
             focus_handle: cx.focus_handle(),
             question: None,
+            popup: None,
+            window_title: String::new(),
             toasts: Vec::new(),
             next_toast: 1,
             next_untitled: 2,
@@ -154,7 +162,11 @@ impl Workspace {
         match e {
             // the last tab was closed: an empty one takes its place, the window stays
             PaneGroupEvent::Empty => self.new_tab(window, cx),
-            PaneGroupEvent::NewTabRequested { .. } | PaneGroupEvent::NewTabMenu { .. } => self.new_tab(window, cx),
+            PaneGroupEvent::NewTabRequested { .. } => self.new_tab(window, cx),
+            PaneGroupEvent::NewTabMenu { position, .. } => self.open_popup(PopupKind::Tabs(*position), window, cx),
+            PaneGroupEvent::TabContextMenu { pane, item, position } => {
+                self.open_popup(PopupKind::Tab { pane: *pane, item: *item, at: *position }, window, cx)
+            }
             PaneGroupEvent::CloseRequested { pane, item } => {
                 let id = self.panes.read(cx).pane_items(*pane).into_iter().find(|(i, _)| i == item).map(|(_, i)| i.view().entity_id());
                 if let Some(tab) = self.tabs.iter().find(|t| Some(t.entity_id()) == id).cloned() {
@@ -314,6 +326,7 @@ impl Workspace {
                     // not forced: what was typed while it was being written gets its own question
                     After::CloseTab(pane, item) => this.panes.update(cx, |p, cx| p.close_item(pane, item, false, window, cx)),
                     After::Quit => this.save_all_then_quit(window, cx),
+                    After::SaveRest => this.save_all(window, cx),
                 }
             });
         })
@@ -334,6 +347,13 @@ impl Workspace {
         }
         self.leave(window, cx);
         true
+    }
+
+    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = self.unsaved(cx).next().cloned();
+        if let Some(tab) = next {
+            self.save(tab, After::SaveRest, window, cx);
+        }
     }
 
     fn save_all_then_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -396,6 +416,7 @@ impl Workspace {
 
     fn ask(&mut self, q: Question, window: &mut Window, cx: &mut Context<Self>) {
         self.question = Some(q);
+        self.popup = None;
         self.keep_question_focus(window, cx);
         cx.notify();
     }
@@ -544,124 +565,6 @@ impl Workspace {
 
     // ---- drawing ---------------------------------------------------------------------------------------------------
 
-    fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = *Theme::get(cx).palette();
-        let wrap = Settings::get(cx).word_wrap;
-        let tab = self.active_tab(cx);
-        let title = tab.as_ref().map(|t| t.read(cx).title()).unwrap_or_default();
-        // gpui-kit's title bar never shrinks what it is given: the bar gets exactly the room left of the caption buttons
-        let bar_w = (f32::from(window.viewport_size().width) - TITLE_LEFT_PAD - CAPTION_BUTTONS_W).max(0.);
-        TitleBar::new().bg(p.titlebar_bg).border_color(Hsla { a: 0.0, ..p.divider }).child(
-            div()
-                .flex()
-                .flex_none()
-                .w(px(bar_w))
-                .min_w_0()
-                .overflow_hidden()
-                .h_full()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .pr(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(7.))
-                        .child(svg().path(LOGO).size(px(16.)).flex_none().text_color(p.accent))
-                        .when(bar_w >= 460., |d| d.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child("RustyPad"))),
-                )
-                .child(div().flex_1().min_w_0().text_center().truncate().text_xs().text_color(p.text_secondary).child(title))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(2.))
-                        .child(
-                            icon_button("new", IconName::Plus)
-                                .tooltip("Tab baru")
-                                .keys("ctrl-n")
-                                .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
-                        )
-                        .child(
-                            icon_button("open", IconName::FolderOpen)
-                                .tooltip("Buka berkas")
-                                .keys("ctrl-o")
-                                .on_click(cx.listener(|this, _, window, cx| this.open_dialog(window, cx))),
-                        )
-                        .child(icon_button("save", IconName::Save).tooltip("Simpan").keys("ctrl-s").on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(t) = this.active_tab(cx) {
-                                this.save(t, After::Stay, window, cx);
-                            }
-                        })))
-                        .child(icon_button("find", IconName::Search).tooltip("Cari").keys("ctrl-f").on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(t) = this.active_tab(cx) {
-                                t.update(cx, |t, cx| t.open_find(false, window, cx));
-                            }
-                        })))
-                        .child(
-                            icon_button("wrap", IconName::TextWrap)
-                                .tooltip("Bungkus baris panjang")
-                                .keys("alt-z")
-                                .active(wrap)
-                                .on_click(|_, _, cx| Settings::update(cx, |s| s.word_wrap = !s.word_wrap)),
-                        ),
-                ),
-        )
-        .into_any_element()
-    }
-
-    fn render_status_bar(&self, cx: &App) -> AnyElement {
-        let p = *Theme::get(cx).palette();
-        let dot = || div().size(px(3.)).flex_none().rounded_full().bg(p.text_tertiary).opacity(0.6);
-        let bar = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .h(px(STATUS_HEIGHT))
-            .px(px(12.))
-            .gap(px(12.))
-            .text_size(px(11.))
-            .text_color(p.text_tertiary);
-        let Some(tab) = self.active_tab(cx) else { return bar.into_any_element() };
-        let tab = tab.read(cx);
-        let editor = tab.state.read(cx);
-        let at = editor.cursor_position();
-        let selection = editor.selected_range();
-        let selected = editor.text().slice(selection).chars().count();
-        let left: SharedString = match tab.path() {
-            _ if self.opening > 0 => "Membuka…".into(),
-            Some(path) => path.display().to_string().into(),
-            None => "Belum disimpan ke berkas".into(),
-        };
-        bar.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .min_w_0()
-                .child(icon(IconName::FileText, px(11.), if tab.is_dirty() { p.accent } else { p.text_tertiary }))
-                .child(div().truncate().child(left)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(8.))
-                .child(format!("Baris {}, Kolom {}", at.line + 1, at.character + 1))
-                .when(selected > 0, |d| d.child(dot()).child(format!("{selected} terpilih")))
-                .child(dot())
-                .child(tab.format().encoding.label())
-                .child(dot())
-                .child(tab.format().eol.label()),
-        )
-        .into_any_element()
-    }
-
     fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.toasts.is_empty() {
             return None;
@@ -670,9 +573,9 @@ impl Workspace {
         let mut stack = div().absolute().right(px(14.)).bottom(px(STATUS_HEIGHT + 12.)).flex().flex_col().gap(px(8.)).w(px(340.));
         for t in &self.toasts {
             let id = t.id;
-            stack = stack.child(
+            stack = stack.child(enter(
+                ("toast", id as usize),
                 div()
-                    .id(("toast", id as usize))
                     .occlude()
                     .px(px(12.))
                     .py(px(10.))
@@ -696,7 +599,9 @@ impl Workspace {
                             .child(div().text_color(p.text_secondary).child(t.body.clone())),
                     )
                     .child(icon_button(("toast-close", id as usize), IconName::X).size(px(20.)).on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx)))),
-            );
+                Enter::Left,
+                cx,
+            ));
         }
         Some(stack.into_any_element())
     }
@@ -723,18 +628,7 @@ impl Workspace {
             div().id(id).px(px(12.)).py(px(6.)).rounded(px(7.)).border_1().text_xs().cursor_pointer().child(label)
         };
         let plain = |id, label| button(id, label).bg(p.tile_bg).border_color(p.border).text_color(p.text).hover(move |s| s.bg(p.hover));
-        Some(
-            div()
-                .id("question-scrim")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(Hsla { a: 0.28, ..gpui_kit::black() })
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
+        let card = div()
                         .w(px(380.))
                         .p(px(18.))
                         .rounded(px(12.))
@@ -762,10 +656,17 @@ impl Workspace {
                                         .hover(move |s| s.bg(Hsla { a: 0.88, ..p.accent }))
                                         .on_click(cx.listener(|this, _, window, cx| this.answer_save(window, cx))),
                                 ),
-                        ),
-                )
-                .into_any_element(),
-        )
+                        );
+        let scrim = div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(Hsla { a: 0.28, ..gpui_kit::black() })
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(enter("question-card", card, Enter::Up, cx));
+        Some(crate::motion::fade("question-scrim", scrim, cx))
     }
 }
 
@@ -803,7 +704,15 @@ impl Render for Workspace {
             (*t.palette(), t.fonts.ui_family.clone())
         };
         let title_bar = self.render_title_bar(window, cx);
+        let toolbar = self.render_toolbar(cx);
         let status_bar = self.render_status_bar(cx);
+        let popup = self.render_pointer_popup(cx);
+        let (title, dirty) = self.title(cx);
+        let window_title = format!("{}{title} - RustyPad", if dirty { "*" } else { "" });
+        if window_title != self.window_title {
+            window.set_window_title(&window_title);
+            self.window_title = window_title;
+        }
         let toasts = self.render_toasts(cx);
         let question = self.render_question(cx);
         let accent = p.accent;
@@ -844,6 +753,14 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &keys::CloseTab, window, cx| this.panes.update(cx, |p, cx| p.close_active(window, cx))))
             .on_action(cx.listener(|this, _: &keys::NextTab, window, cx| this.panes.update(cx, |p, cx| p.activate_next_tab(window, cx))))
             .on_action(cx.listener(|this, _: &keys::PrevTab, window, cx| this.panes.update(cx, |p, cx| p.activate_prev_tab(window, cx))))
+            .on_action(cx.listener(|this, _: &keys::SaveAll, window, cx| this.save_all(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::Quit, window, cx| {
+                if this.may_close(window, cx) {
+                    window.remove_window();
+                }
+            }))
+            .on_action(|_: &keys::ToggleNumbers, _, cx| Settings::update(cx, |s| s.line_numbers = !s.line_numbers))
+            .on_action(|_: &keys::ToggleSpaces, _, cx| Settings::update(cx, |s| s.show_spaces = !s.show_spaces))
             .on_action(|_: &keys::ToggleWrap, _, cx| Settings::update(cx, |s| s.word_wrap = !s.word_wrap))
             .on_action(|_: &keys::ZoomIn, _, cx| Self::zoom(Some(1.), cx))
             .on_action(|_: &keys::ZoomOut, _, cx| Self::zoom(Some(-1.), cx))
@@ -855,8 +772,10 @@ impl Render for Workspace {
                 }
             }))
             .child(title_bar)
+            .child(toolbar)
             .child(div().flex_1().min_h_0().child(self.panes.clone()))
             .child(status_bar)
+            .children(popup)
             .when_some(toasts, |d, t| d.child(t))
             .when_some(question, |d, q| d.child(q))
     }

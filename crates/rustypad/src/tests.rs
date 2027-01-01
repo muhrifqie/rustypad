@@ -10,7 +10,7 @@ use gpui_kit::{self as gpui, Entity, TestAppContext, VisualTestContext};
 use crate::document;
 use crate::state::State;
 use crate::tab::EditorTab;
-use crate::workspace::Workspace;
+use crate::workspace::{PopupKind, Workspace};
 
 fn temp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("rustypad-ui-{}-{name}", std::process::id()));
@@ -194,4 +194,60 @@ fn a_binary_file_is_refused(cx: &mut TestAppContext) {
     assert_eq!(titles(&ws, cx), ["Tanpa judul 1"]);
     assert!(ws.read_with(cx, |ws, _| ws.toasts.iter().any(|t| t.error)));
     assert!(document::decode(b"MZ\0\x01").is_err());
+}
+
+#[gpui::test]
+fn a_new_line_ending_is_a_change_to_save(cx: &mut TestAppContext) {
+    let dir = temp_dir("eol");
+    let file = write(&dir.join("a.txt"), b"satu\r\ndua\r\n");
+    let (ws, cx) = start(vec![file.clone()], cx);
+    let tab = active(&ws, cx);
+    let was = tab.read_with(cx, |t, _| t.format());
+    tab.update(cx, |t, cx| t.set_format(document::Format { eol: document::Eol::Lf, ..was }, cx));
+    assert!(dirty(&ws, cx));
+    tab.update(cx, |t, cx| t.set_format(was, cx));
+    assert!(!dirty(&ws, cx));
+    tab.update(cx, |t, cx| t.set_format(document::Format { eol: document::Eol::Lf, ..was }, cx));
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert!(!dirty(&ws, cx));
+    assert_eq!(std::fs::read(&file).unwrap(), b"satu\ndua\n");
+}
+
+#[gpui::test]
+fn save_all_writes_every_changed_file(cx: &mut TestAppContext) {
+    let dir = temp_dir("all");
+    let files: Vec<PathBuf> = ["a.txt", "b.txt"].iter().map(|n| write(&dir.join(n), b"x")).collect();
+    let (ws, cx) = start(files.clone(), cx);
+    cx.simulate_input("1");
+    cx.simulate_keystrokes("ctrl-tab");
+    cx.run_until_parked();
+    cx.simulate_input("1");
+    cx.simulate_keystrokes("ctrl-alt-s");
+    cx.run_until_parked();
+    for f in files {
+        assert_eq!(std::fs::read(f).unwrap(), b"1x");
+    }
+    assert!(!dirty(&ws, cx));
+}
+
+#[gpui::test]
+fn a_menu_runs_its_entry_on_the_text_and_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let (ws, cx) = start(vec![], cx);
+    cx.simulate_input("halo");
+    let open = |kind, cx: &mut VisualTestContext| {
+        ws.update_in(cx, |ws, window, cx| ws.open_popup(kind, window, cx));
+        cx.run_until_parked();
+    };
+    open(PopupKind::Edit, cx);
+    // the first entry is undo
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "");
+    open(PopupKind::File, cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, _| ws.popup.is_none()));
+    cx.simulate_input("lagi");
+    assert_eq!(text(&ws, cx), "lagi");
 }
