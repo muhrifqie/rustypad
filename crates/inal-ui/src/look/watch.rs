@@ -93,6 +93,10 @@ fn without_settings(theme_arg: Option<ThemePref>) -> RfLook {
 
 /// Reads everything once, on the calling thread. Used for the first frame, so the window opens in the right colours.
 pub fn read_now(theme_arg: Option<ThemePref>) -> Update {
+    if cfg!(target_family = "wasm") {
+        let sources = Sources { rf: without_settings(theme_arg), ..Default::default() };
+        return Update { sources, settings: Settings::default(), settings_error: None };
+    }
     Reader::new(theme_arg).read(None)
 }
 

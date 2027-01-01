@@ -2,7 +2,9 @@
 //! Where it stands is a function of the instant asked about, so it is as long on a fast display as on a slow one; a
 //! reversal half way starts from where it is.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use super::ease::{ease_out_quint, lerp, progress};
 

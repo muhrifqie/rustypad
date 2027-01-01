@@ -2,13 +2,15 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Once;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::component::input::{Redo, Undo};
 // (not a glob: gpui's own `test` macro would shadow the built-in one)
 use gpui_kit::{self as gpui, Entity, TestAppContext, VisualTestContext};
 
 use crate::document;
-use crate::state::State;
+use crate::find_panel::Page;
+use crate::session::Session;
 use crate::tab::EditorTab;
 use crate::workspace::{PopupKind, Workspace};
 
@@ -20,6 +22,12 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 fn start<'a>(files: Vec<PathBuf>, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    start_in(temp_dir(&format!("data-{}", RUNS.fetch_add(1, Ordering::Relaxed))), files, cx)
+}
+
+/// `data`: where the last run left its tabs.
+fn start_in<'a>(data: PathBuf, files: Vec<PathBuf>, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     static CONFIG: Once = Once::new();
     // SAFETY: set once, before any test reads it
     CONFIG.call_once(|| unsafe { std::env::set_var("RUSTYPAD_CONFIG_DIR", temp_dir("config")) });
@@ -29,7 +37,7 @@ fn start<'a>(files: Vec<PathBuf>, cx: &'a mut TestAppContext) -> (Entity<Workspa
         inal_ui::theme::init(&inal_ui::look::watch::read_now(None), true, cx);
         crate::keys::bind_keys(cx);
     });
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(files, State::default(), window, cx));
+    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(files, Session::load(data), window, cx));
     cx.run_until_parked();
     (ws, cx)
 }
@@ -98,10 +106,11 @@ fn find_and_replace_all_is_one_undo(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-h");
     cx.simulate_input("kopi");
     let tab = active(&ws, cx);
-    assert_eq!(tab.read_with(cx, |t, cx| t.state.read(cx).search_session().matcher.len()), 3);
+    assert_eq!(tab.read_with(cx, |t, cx| t.matches(cx).map(|(n, _)| n)), Some(3));
     cx.simulate_keystrokes("tab");
     cx.simulate_input("susu");
-    cx.update(|window, cx| tab.update(cx, |t, cx| t.replace_all(window, cx)));
+    let find = ws.read_with(cx, |ws, _| ws.find.clone());
+    find.update_in(cx, |f, window, cx| f.replace_all(window, cx));
     assert_eq!(text(&ws, cx), "susu susu teh susu");
     assert!(dirty(&ws, cx));
     cx.simulate_keystrokes("escape");
@@ -127,10 +136,6 @@ fn closing_unsaved_text_asks(cx: &mut TestAppContext) {
     // the keyboard is back in the editor
     cx.simulate_input("Y");
     assert_eq!(text(&ws, cx), "ZYisi");
-    // the window asks too, and stays
-    assert!(!cx.simulate_close());
-    assert!(asked(&ws, cx));
-    cx.simulate_keystrokes("escape");
     // save and close: an empty tab takes its place
     cx.simulate_keystrokes("ctrl-w");
     cx.run_until_parked();
@@ -149,7 +154,7 @@ fn a_file_is_open_once(cx: &mut TestAppContext) {
     let (ws, cx) = start(vec![a.clone(), b], cx);
     assert_eq!(titles(&ws, cx), ["a.txt", "b.txt"]);
     assert_eq!(text(&ws, cx), "b");
-    ws.update_in(cx, |ws, window, cx| ws.open_paths(vec![a], None, window, cx));
+    ws.update_in(cx, |ws, window, cx| ws.open_paths(vec![a], window, cx));
     cx.run_until_parked();
     assert_eq!(titles(&ws, cx), ["a.txt", "b.txt"]);
     assert_eq!(text(&ws, cx), "a");
@@ -250,4 +255,235 @@ fn a_menu_runs_its_entry_on_the_text_and_gives_the_keyboard_back(cx: &mut TestAp
     assert!(ws.read_with(cx, |ws, _| ws.popup.is_none()));
     cx.simulate_input("lagi");
     assert_eq!(text(&ws, cx), "lagi");
+}
+
+#[gpui::test]
+fn unsaved_text_survives_a_restart(cx: &mut TestAppContext) {
+    let dir = temp_dir("keep");
+    let data = dir.join("data");
+    let file = write(&dir.join("a.txt"), b"asli\r\n");
+    {
+        let (ws, cx) = start_in(data.clone(), vec![file.clone()], cx);
+        cx.simulate_input("1");
+        cx.simulate_keystrokes("ctrl-n");
+        cx.simulate_input("belum disimpan");
+        cx.run_until_parked();
+        // the window closes without a question
+        assert!(cx.simulate_close());
+        assert!(!asked(&ws, cx));
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), b"asli\r\n");
+    let (ws, cx) = start_in(data.clone(), vec![], cx);
+    assert_eq!(titles(&ws, cx).len(), 2);
+    assert_eq!(text(&ws, cx), "belum disimpan");
+    assert!(dirty(&ws, cx));
+    cx.simulate_keystrokes("ctrl-tab");
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "1asli\n");
+    assert!(dirty(&ws, cx));
+    // it is still that file, with its own line ends
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(&file).unwrap(), b"1asli\r\n");
+}
+
+#[gpui::test]
+fn unsaved_text_is_kept_without_closing(cx: &mut TestAppContext) {
+    let data = temp_dir("crash");
+    {
+        let (_ws, cx) = start_in(data.clone(), vec![], cx);
+        cx.simulate_input("listrik mati");
+        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!(text(&ws, cx), "listrik mati");
+}
+
+#[gpui::test]
+fn discarded_text_does_not_come_back(cx: &mut TestAppContext) {
+    let data = temp_dir("discard");
+    {
+        let (ws, cx) = start_in(data.clone(), vec![], cx);
+        cx.simulate_input("buang");
+        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-w");
+        cx.run_until_parked();
+        ws.update_in(cx, |ws, window, cx| ws.answer_discard(window, cx));
+        cx.run_until_parked();
+        assert!(cx.simulate_close());
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!(text(&ws, cx), "");
+}
+
+#[gpui::test]
+fn the_find_window_opens_searches_and_closes(cx: &mut TestAppContext) {
+    let (ws, cx) = start(vec![], cx);
+    cx.simulate_input("satu dua satu");
+    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_input("satu");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, _| ws.find_open));
+    let tab = active(&ws, cx);
+    assert_eq!(tab.read_with(cx, |t, cx| t.matches(cx).map(|(n, _)| n)), Some(2));
+    // what is typed goes to the find window, not to the text
+    assert_eq!(text(&ws, cx), "satu dua satu");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |ws, _| ws.find_open));
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("!");
+    assert_eq!(text(&ws, cx), "satu dua satu!");
+}
+
+#[gpui::test]
+fn replacing_in_a_folder_asks_first(cx: &mut TestAppContext) {
+    let dir = temp_dir("folder");
+    let a = write(&dir.join("a.txt"), b"kopi kopi\r\n");
+    let b = write(&dir.join("b.txt"), b"teh kopi");
+    let (ws, cx) = start(vec![b.clone()], cx);
+    ws.update_in(cx, |ws, window, cx| ws.open_find(Page::Folder, window, cx));
+    let find = ws.read_with(cx, |ws, _| ws.find.clone());
+    find.update_in(cx, |f, window, cx| f.set_folder(dir.clone(), window, cx));
+    cx.simulate_input("kopi");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("susu");
+    cx.run_until_parked();
+    find.update(cx, |f, cx| f.replace_in_folder(cx));
+    cx.run_until_parked();
+    assert!(asked(&ws, cx));
+    assert_eq!(std::fs::read(&a).unwrap(), b"kopi kopi\r\n");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(&a).unwrap(), b"susu susu\r\n");
+    // the open file changes in its tab and waits to be saved
+    assert_eq!(std::fs::read(&b).unwrap(), b"teh kopi");
+    assert_eq!(text(&ws, cx), "teh susu");
+    assert!(dirty(&ws, cx));
+}
+
+#[gpui::test]
+fn a_shutdown_of_windows_loses_nothing(cx: &mut TestAppContext) {
+    let data = temp_dir("shutdown");
+    {
+        let (_ws, cx) = start_in(data.clone(), vec![], cx);
+        // no time passes: nothing was written in the background yet
+        cx.simulate_input("baru diketik");
+        // not through the window: it is gone afterwards
+        TestAppContext::update(cx, |cx| cx.shutdown());
+    }
+    let kept: Vec<String> = std::fs::read_dir(data.join("unsaved")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+    assert_eq!(kept, ["baru diketik"]);
+}
+
+#[gpui::test]
+fn a_backup_that_failed_is_written_at_close(cx: &mut TestAppContext) {
+    let data = temp_dir("failed");
+    {
+        let (_ws, cx) = start_in(data.clone(), vec![], cx);
+        // a file where the folder should be: every write fails
+        std::fs::write(data.join("unsaved"), b"").unwrap();
+        cx.simulate_input("penting");
+        cx.executor().advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        assert!(_ws.read_with(cx, |ws, _| ws.toasts.iter().any(|t| t.error)));
+        // it can't be kept: the window asks and stays
+        assert!(!cx.simulate_close());
+        cx.simulate_keystrokes("escape");
+        std::fs::remove_file(data.join("unsaved")).unwrap();
+        assert!(cx.simulate_close());
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!(text(&ws, cx), "penting");
+}
+
+#[gpui::test]
+fn a_picked_language_survives_a_restart(cx: &mut TestAppContext) {
+    let data = temp_dir("language");
+    {
+        let (ws, cx) = start_in(data.clone(), vec![], cx);
+        cx.simulate_input("a = 1");
+        ws.update(cx, |ws, cx| ws.active_tab(cx).unwrap().update(cx, |t, cx| t.set_language("python", cx)));
+        cx.simulate_keystrokes("ctrl-/");
+        assert_eq!(text(&ws, cx), "# a = 1");
+        assert!(cx.simulate_close());
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!(text(&ws, cx), "# a = 1");
+    assert_eq!(ws.read_with(cx, |ws, cx| ws.active_tab(cx).unwrap().read(cx).language()), "python");
+}
+
+#[gpui::test]
+fn a_file_deleted_elsewhere_is_kept_at_close(cx: &mut TestAppContext) {
+    let (dir, data) = (temp_dir("deleted"), temp_dir("deleted-data"));
+    let file = write(&dir.join("a.txt"), b"satu-satunya");
+    {
+        let (_ws, cx) = start_in(data.clone(), vec![file.clone()], cx);
+        std::fs::remove_file(&file).unwrap();
+        assert!(cx.simulate_close());
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!(text(&ws, cx), "satu-satunya");
+    assert!(dirty(&ws, cx));
+}
+
+#[gpui::test]
+fn text_commands_by_their_keys(cx: &mut TestAppContext) {
+    let dir = temp_dir("tools");
+    let file = write(&dir.join("a.py"), b"satu\ndua\ntiga");
+    let (ws, cx) = start(vec![file], cx);
+    cx.simulate_keystrokes("ctrl-d");
+    assert_eq!(text(&ws, cx), "satu\nsatu\ndua\ntiga");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text(&ws, cx), "satu\ndua\ntiga");
+    cx.simulate_keystrokes("ctrl-home alt-down");
+    assert_eq!(text(&ws, cx), "dua\nsatu\ntiga");
+    cx.simulate_keystrokes("ctrl-/");
+    assert_eq!(text(&ws, cx), "dua\n# satu\ntiga");
+    // with nothing selected the whole line is cut
+    cx.simulate_keystrokes("ctrl-x");
+    assert_eq!(text(&ws, cx), "dua\ntiga");
+    cx.simulate_keystrokes("ctrl-home ctrl-v");
+    assert_eq!(text(&ws, cx), "# satu\ndua\ntiga");
+    ws.update_in(cx, |ws, window, cx| ws.run_tool(crate::text_tools::Tool::SortDesc, window, cx));
+    assert_eq!(text(&ws, cx), "tiga\ndua\n# satu");
+}
+
+#[gpui::test]
+fn the_same_word_everywhere_gets_a_caret(cx: &mut TestAppContext) {
+    let dir = temp_dir("carets");
+    let file = write(&dir.join("a.txt"), b"kopi teh kopi susu kopi");
+    let (ws, cx) = start(vec![file], cx);
+    cx.simulate_keystrokes("alt-j alt-j");
+    cx.simulate_input("air");
+    assert_eq!(text(&ws, cx), "air teh air susu kopi");
+    // typing over a selection is two steps: the replacement, then the rest of the word
+    cx.simulate_keystrokes("ctrl-z ctrl-z");
+    assert_eq!(text(&ws, cx), "kopi teh kopi susu kopi");
+    cx.simulate_keystrokes("ctrl-home ctrl-shift-l");
+    cx.simulate_input("jus");
+    assert_eq!(text(&ws, cx), "jus teh jus susu jus");
+}
+
+#[gpui::test]
+fn the_palette_runs_commands_and_goes_to_lines(cx: &mut TestAppContext) {
+    let dir = temp_dir("palette");
+    let file = write(&dir.join("a.txt"), b"b\na\nc");
+    let (ws, cx) = start(vec![file], cx);
+    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_input("urutkan baris a");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "a\nb\nc");
+    cx.simulate_keystrokes("ctrl-g");
+    cx.simulate_input("3");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_input("x");
+    assert_eq!(text(&ws, cx), "a\nb\nxc");
+    cx.simulate_keystrokes("ctrl-shift-p escape");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, _| ws.palette.is_none()));
 }

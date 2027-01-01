@@ -2,7 +2,9 @@
 //! after a stall (the window was busy, or nothing was drawing for a while) a motion carries on from where it was
 //! instead of skipping to its end, and the first frame of a motion that starts after a rest is the start of it.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 /// The longest step one tick may take.
 pub const MAX_DT: Duration = Duration::from_millis(50);

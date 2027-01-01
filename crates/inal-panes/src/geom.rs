@@ -3,8 +3,8 @@
 use crate::SplitDirection;
 use crate::tree::Rect;
 
-pub(crate) const TAB_MIN: f32 = 84.0;
-pub(crate) const TAB_MAX: f32 = 240.0;
+pub(crate) const TAB_MIN: f32 = 96.0;
+pub(crate) const TAB_MAX: f32 = 270.0;
 
 /// The x of each tab when laid one after another with `gap` between them.
 #[cfg(test)]

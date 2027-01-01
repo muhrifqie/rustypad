@@ -3,18 +3,29 @@
 use gpui_kit::component::input::Redo;
 use gpui_kit::*;
 
+use crate::text_tools::Tool;
+use crate::workspace::TOOL_KEYS;
+
 actions!(
     rustypad,
     [
         NewTab, OpenFile, Save, SaveAs, SaveAll, CloseTab, NextTab, PrevTab, Quit, FindNext, FindPrev, ToggleWrap, ToggleNumbers,
-        ToggleSpaces, ZoomIn, ZoomOut, ZoomReset
+        ToggleSpaces, ZoomIn, ZoomOut, ZoomReset,
+        FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine
     ]
 );
+
+/// One of `text_tools::Tool`, by its place in `Tool::ALL`.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = rustypad, no_json)]
+pub struct RunTool(pub usize);
 
 pub const CONTEXT: &str = "Workspace";
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some(CONTEXT);
+    // as deep as the editor's own shortcuts, and bound later: these win
+    let text = Some("Workspace > Input");
     cx.bind_keys([
         KeyBinding::new("ctrl-n", NewTab, ctx),
         KeyBinding::new("ctrl-t", NewTab, ctx),
@@ -30,6 +41,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pageup", PrevTab, ctx),
         KeyBinding::new("f3", FindNext, ctx),
         KeyBinding::new("shift-f3", FindPrev, ctx),
+        KeyBinding::new("ctrl-shift-f", FindInFolder, ctx),
         KeyBinding::new("alt-z", ToggleWrap, ctx),
         KeyBinding::new("ctrl-=", ZoomIn, ctx),
         KeyBinding::new("ctrl-+", ZoomIn, ctx),
@@ -37,5 +49,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl--", ZoomOut, ctx),
         KeyBinding::new("ctrl-0", ZoomReset, ctx),
         KeyBinding::new("ctrl-shift-z", Redo, Some("Input")),
+        KeyBinding::new("ctrl-shift-p", CommandPalette, ctx),
+        KeyBinding::new("f1", CommandPalette, ctx),
+        KeyBinding::new("ctrl-g", GoToLine, text),
+        KeyBinding::new("alt-j", SelectNext, text),
+        KeyBinding::new("ctrl-shift-l", SelectSame, text),
+        KeyBinding::new("ctrl-/", ToggleComment, text),
+        KeyBinding::new("ctrl-q", ToggleComment, text),
     ]);
+    cx.bind_keys(TOOL_KEYS.iter().filter_map(|(tool, keys)| {
+        let at = Tool::ALL.iter().position(|t| t == tool)?;
+        Some(KeyBinding::new(keys, RunTool(at), text))
+    }));
 }

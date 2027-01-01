@@ -3,12 +3,14 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
+
+use serde::{Deserialize, Serialize};
 
 /// Above this the editor would need more memory than is reasonable for a notepad.
 pub const MAX_SIZE: u64 = 256 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
     Utf8,
     Utf8Bom,
@@ -29,7 +31,7 @@ impl Encoding {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Eol {
     Lf,
     CrLf,
@@ -54,7 +56,7 @@ impl Eol {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Format {
     pub encoding: Encoding,
     pub eol: Eol,
@@ -111,17 +113,23 @@ pub struct Loaded {
 }
 
 /// What tells that a file on disk is still the one that was read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
-    modified: Option<SystemTime>,
+    /// Nanoseconds since 1970.
+    modified: Option<u64>,
     len: u64,
 }
 
 impl Stamp {
     pub fn of(path: &Path) -> Option<Stamp> {
         let m = std::fs::metadata(path).ok()?;
-        Some(Stamp { modified: m.modified().ok(), len: m.len() })
+        let modified = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).and_then(|d| u64::try_from(d.as_nanos()).ok());
+        Some(Stamp { modified, len: m.len() })
     }
+}
+
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) { a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase() } else { a == b }
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Decoded, OpenError> {
@@ -220,6 +228,9 @@ pub fn save(path: &Path, text: &str, format: Format) -> io::Result<(Format, Opti
 /// Writes through a temporary next to the file, so a crash or a full disk never leaves half a file. An existing file is
 /// swapped with `ReplaceFileW`, which keeps its permissions and attributes.
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // two saves of one file would share the temporary
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     // a link is followed: the file it points at is replaced, not the link
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let exists = target.exists();
@@ -238,6 +249,10 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let done = if exists { replace(&target, &tmp) } else { std::fs::rename(&tmp, &target) };
     if done.is_err() {
+        // a failed swap can leave only the temporary behind (ERROR_UNABLE_TO_MOVE_REPLACEMENT_2)
+        if exists && !target.exists() {
+            return std::fs::rename(&tmp, &target);
+        }
         let _ = std::fs::remove_file(&tmp);
     }
     done

@@ -8,6 +8,9 @@ pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("RUSTYPAD_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
+    if cfg!(target_family = "wasm") {
+        return PathBuf::from("/rustypad");
+    }
     dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("rustypad")
 }
 
@@ -16,17 +19,16 @@ pub fn settings_file() -> PathBuf {
     data_dir().join("settings.toml")
 }
 
-/// `state.toml`: what the app remembers by itself (window place, open files).
-pub fn state_file() -> PathBuf {
-    data_dir().join("state.toml")
-}
-
-/// Writes a file through a temporary next to it, so a crash never leaves half a file. Creates the folder.
+/// Writes a file through a temporary next to it, so a crash or a power cut never leaves half a file. Creates the folder.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    // on the disk before the name changes hands, or the power going then leaves an empty file
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&tmp, path)
 }

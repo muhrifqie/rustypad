@@ -35,16 +35,6 @@ pub fn enter(id: impl Into<ElementId>, el: Div, from: Enter, cx: &App) -> AnyEle
         .into_any_element()
 }
 
-/// Opens to `height`, pushing what is under it down.
-pub fn unfold(id: impl Into<ElementId>, child: AnyElement, height: f32, cx: &App) -> AnyElement {
-    div()
-        .flex_none()
-        .overflow_hidden()
-        .child(child)
-        .with_animation(id, timing(cx), move |el, t| el.h(px(height * t)).opacity(t))
-        .into_any_element()
-}
-
 /// Only fades, and keeps its own place.
 pub fn fade(id: impl Into<ElementId>, el: Div, cx: &App) -> AnyElement {
     el.with_animation(id, timing(cx), |el, t| el.opacity(t)).into_any_element()

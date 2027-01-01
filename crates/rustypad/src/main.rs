@@ -2,29 +2,84 @@
 
 //! RustyPad: a text editor built with GPUI, in the look of the rustyfiles family.
 
+mod caret;
 mod document;
+mod find;
+mod find_panel;
+mod float;
+mod folder;
+mod font_panel;
 mod glass;
+#[cfg(not(target_family = "wasm"))]
+mod instance;
 mod keys;
+mod language;
 mod motion;
+mod palette;
+mod results;
+mod session;
 mod state;
 mod tab;
+mod text_tools;
 #[cfg(test)]
 mod tests;
 mod workspace;
 
 use std::path::PathBuf;
 
+#[cfg(not(target_family = "wasm"))]
 use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use inal_ui::look::{self, ThemePref};
 
-const FONTS: [&[u8]; 4] = [
+const FONTS: [&[u8]; 17] = [
     include_bytes!("../assets/fonts/InalSans-Regular.ttf"),
     include_bytes!("../assets/fonts/InalSans-Medium.ttf"),
     include_bytes!("../assets/fonts/InalSans-SemiBold.ttf"),
     include_bytes!("../assets/fonts/InalSans-Bold.ttf"),
+    // free fonts for code, licences in assets/fonts/code/licenses
+    include_bytes!("../assets/fonts/code/JetBrainsMono.ttf"),
+    include_bytes!("../assets/fonts/code/FiraCode.ttf"),
+    include_bytes!("../assets/fonts/code/SourceCodePro.ttf"),
+    include_bytes!("../assets/fonts/code/IBMPlexMono.ttf"),
+    include_bytes!("../assets/fonts/code/RobotoMono.ttf"),
+    include_bytes!("../assets/fonts/code/UbuntuMono.ttf"),
+    include_bytes!("../assets/fonts/code/Inconsolata.ttf"),
+    include_bytes!("../assets/fonts/code/SpaceMono.ttf"),
+    include_bytes!("../assets/fonts/code/GeistMono.ttf"),
+    include_bytes!("../assets/fonts/code/FiraMono.ttf"),
+    include_bytes!("../assets/fonts/code/RedHatMono.ttf"),
+    include_bytes!("../assets/fonts/code/VictorMono.ttf"),
+    include_bytes!("../assets/fonts/code/Hack.ttf"),
 ];
+
+/// The browser has no Windows fonts: `build.rs` puts copies of the developer's own ones into the preview.
+#[cfg(target_family = "wasm")]
+const CODE_FONTS: [&[u8]; 4] = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/CascadiaMono.ttf")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/consola.ttf")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/cour.ttf")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/arial.ttf")),
+];
+
+#[cfg(not(target_family = "wasm"))]
+use gpui_kit::assets::AllAssets as Icons;
+
+// gpui-kit downloads its icons in a browser; the preview works without a network
+#[cfg(target_family = "wasm")]
+gpui_kit::assets::icon_assets!(Icons, [
+    ALargeSmall, ArrowDown, ArrowUp, ArrowUpDown, Asterisk, Ban, BookOpen, Calendar, CaseSensitive, Check,
+    ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, CircleCheck, CircleX, ClipboardPaste,
+    Close, Columns2, Command, Copy, Delete, Ellipsis, ExternalLink, Eye, EyeOff, File, FilePlus, FileText,
+    Folder, FolderOpen, FolderSearch, Github, GripVertical, Inbox, Info, Inspector, ListOrdered, Loader,
+    Maximize, Mic, Minimize, Minus, Moon, Palette, PanelBottom, PanelBottomOpen, PanelLeft, PanelLeftClose,
+    PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Pilcrow, Plus, Puzzle, Redo2, RefreshCw,
+    Replace, Rows2, Save, SaveAll, Scissors, Search, Settings, SortAscending, SortDescending, Square,
+    SquareTerminal, SquareX, Star, StarFill, Sun, TextWrap, TriangleAlert, Undo2, User, WholeWord, WindowClose,
+    WindowMaximize, WindowMinimize, WindowRestore, ZoomIn, ZoomOut
+]);
 
 /// gpui-kit's icon catalogue plus RustyPad's own logo.
 struct Assets;
@@ -33,16 +88,17 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         match path {
             workspace::LOGO => Ok(Some(include_bytes!("../assets/icon.svg").as_slice().into())),
-            _ => gpui_kit::assets::AllAssets.load(path),
+            _ => Icons.load(path),
         }
     }
 
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        gpui_kit::assets::AllAssets.list(path)
+        Icons.list(path)
     }
 }
 
 /// `rustypad [--theme dark] [file ...]`; rustyfiles passes `--theme` and `--lang` to its add-ons.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> (Option<String>, Vec<PathBuf>) {
     let (mut theme, mut files) = (None, Vec::new());
     let mut args = args;
@@ -56,23 +112,18 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> (Option<String>
     (theme, files)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let (theme_arg, files) = parse_args(std::env::args_os().skip(1));
+    let Some(instance) = instance::claim(&inal_ui::paths::data_dir(), &files) else { return };
     let theme_arg = theme_arg.as_deref().map(ThemePref::from_setting);
     // small files read once before the window opens, so its first frame is already in the right colours; a thread keeps
     // them live after that
     let first = look::watch::read_now(theme_arg);
-    inal_ui::i18n::init(Some("id"), None);
 
     gpui_kit::application().with_assets(Assets).run(move |cx| {
-        if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect()) {
-            log::warn!("embedded fonts: {e}");
-        }
-        gpui_kit::init(cx);
-        inal_ui::theme::init(&first, look::is_dark(cx.window_appearance()), cx);
-        keys::bind_keys(cx);
-
+        set_up(&first, cx);
         let mut updates = look::watch::watch(theme_arg, first.clone());
         cx.spawn(async move |cx| {
             while let Some(update) = updates.next().await {
@@ -88,17 +139,39 @@ fn main() {
         })
         .detach();
 
-        // the dev preview (tools/preview) shows this window elsewhere: it must not take the keyboard from what is in use
-        let front = !cfg!(debug_assertions) || std::env::var_os("RUSTYPAD_BACKGROUND").is_none();
-        open_main_window(files, front, cx);
-        if front {
-            cx.activate(true);
-        }
+        open_main_window(files, instance.requests, cx);
+        cx.activate(true);
     });
 }
 
-fn open_main_window(files: Vec<PathBuf>, front: bool, cx: &mut App) {
-    let saved = state::State::load();
+/// The dev preview (tools/preview): the same program in a browser, on one thread and with sample texts for files.
+#[cfg(target_family = "wasm")]
+fn main() {
+    gpui_kit::platform::web_init();
+    let first = look::watch::read_now(Some(ThemePref::Dark));
+    gpui_kit::platform::single_threaded_web().with_assets(Assets).run(move |cx| {
+        let fonts = CODE_FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect();
+        if let Err(e) = cx.text_system().add_fonts(fonts) {
+            log::warn!("code fonts: {e}");
+        }
+        set_up(&first, cx);
+        open_main_window(Vec::new(), futures::channel::mpsc::unbounded().1, cx);
+        cx.activate(true);
+    });
+}
+
+fn set_up(first: &look::watch::Update, cx: &mut App) {
+    inal_ui::i18n::init(Some("id"), None);
+    if let Err(e) = cx.text_system().add_fonts(FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect()) {
+        log::warn!("embedded fonts: {e}");
+    }
+    gpui_kit::init(cx);
+    inal_ui::theme::init(first, look::is_dark(cx.window_appearance()), cx);
+    keys::bind_keys(cx);
+}
+
+fn open_main_window(files: Vec<PathBuf>, requests: UnboundedReceiver<Vec<PathBuf>>, cx: &mut App) {
+    let session = session::Session::load(inal_ui::paths::data_dir());
     let screens: Vec<state::Rect> = cx
         .displays()
         .iter()
@@ -107,7 +180,7 @@ fn open_main_window(files: Vec<PathBuf>, front: bool, cx: &mut App) {
             state::Rect { x: b.origin.x.into(), y: b.origin.y.into(), w: b.size.width.into(), h: b.size.height.into() }
         })
         .collect();
-    let place = saved.window.and_then(|w| state::fit(&w, &screens).map(|r| (r, w.maximized)));
+    let place = session.state.window.and_then(|w| state::fit(&w, &screens).map(|r| (r, w.maximized)));
     let window_bounds = match place {
         Some((r, maximized)) => {
             let b = Bounds::new(point(px(r.x), px(r.y)), size(px(r.w), px(r.h)));
@@ -122,10 +195,15 @@ fn open_main_window(files: Vec<PathBuf>, front: bool, cx: &mut App) {
         window_min_size: Some(size(px(state::MIN_WIDTH), px(state::MIN_HEIGHT))),
         titlebar: base.titlebar.map(|t| TitlebarOptions { title: Some("RustyPad".into()), ..t }),
         window_background: inal_ui::Theme::get(cx).look.material,
-        focus: front,
         ..base
     };
-    let opening = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| workspace::Workspace::new(files, saved, window, cx)));
+    let opening = gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| {
+            let mut ws = workspace::Workspace::new(files, session, window, cx);
+            ws.listen(requests, window, cx);
+            ws
+        })
+    });
     cx.spawn(async move |_| {
         if let Err(e) = opening.await {
             log::error!("could not open a window: {e}");

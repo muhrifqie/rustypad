@@ -1,0 +1,155 @@
+//! The text commands, the command palette and going to a line.
+
+use std::rc::Rc;
+
+use gpui_kit::*;
+
+use super::Workspace;
+use crate::keys;
+use crate::palette::{Entry, Palette, PaletteEvent};
+use crate::text_tools::Tool;
+
+pub(crate) const TOOL_KEYS: [(Tool, &str); 8] = [
+    (Tool::Duplicate, "ctrl-d"),
+    (Tool::DeleteLine, "ctrl-shift-k"),
+    (Tool::MoveUp, "alt-up"),
+    (Tool::MoveDown, "alt-down"),
+    (Tool::JoinLines, "ctrl-j"),
+    (Tool::Upper, "ctrl-shift-u"),
+    (Tool::Lower, "ctrl-u"),
+    (Tool::JsonFormat, "ctrl-alt-j"),
+];
+
+impl Workspace {
+    pub(crate) fn run_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab(cx) else { return };
+        if let Err(e) = tab.update(cx, |t, cx| t.run_tool(tool, window, cx)) {
+            self.toast(tool.label(), e, true, cx);
+        }
+    }
+
+    /// The shortcuts change the text only while the keyboard is in it, not from a field of the find window.
+    fn in_text(&self, window: &Window, cx: &App) -> bool {
+        self.active_tab(cx).is_some_and(|t| t.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    pub(super) fn tool_actions(&self, d: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        d.on_action(cx.listener(|this, a: &keys::RunTool, window, cx| {
+            if this.in_text(window, cx) {
+                this.run_tool(Tool::ALL[a.0], window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &keys::ToggleComment, window, cx| {
+            let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) else { return };
+            if !tab.update(cx, |t, cx| t.toggle_comment(window, cx)) {
+                this.toast("Komentar", "Jenis berkas ini tidak punya komentar per baris.", false, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &keys::SelectNext, window, cx| {
+            if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {
+                tab.update(cx, |t, cx| t.select_next(cx));
+            }
+        }))
+        .on_action(cx.listener(|this, _: &keys::SelectSame, window, cx| {
+            if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {
+                tab.update(cx, |t, cx| t.select_same(cx));
+            }
+        }))
+        .on_action(cx.listener(|this, _: &keys::CommandPalette, window, cx| this.open_palette("", window, cx)))
+        .on_action(cx.listener(|this, _: &keys::GoToLine, window, cx| this.open_palette(":", window, cx)))
+    }
+
+    fn entries(&self, cx: &mut Context<Self>) -> Vec<Entry> {
+        let action = |label: &'static str, detail: &'static str, keys: &'static str, action: Box<dyn Action>| Entry {
+            label: label.into(),
+            detail: detail.into(),
+            keys: (!keys.is_empty()).then(|| keys.into()),
+            run: Rc::new(move |window, cx| window.dispatch_action(action.boxed_clone(), cx)),
+        };
+        use gpui_kit::component::input::{Redo, Replace, Search, Undo};
+        let mut all = vec![
+            action("Baru", "Berkas", "ctrl-n", Box::new(keys::NewTab)),
+            action("Buka…", "Berkas", "ctrl-o", Box::new(keys::OpenFile)),
+            action("Simpan", "Berkas", "ctrl-s", Box::new(keys::Save)),
+            action("Simpan sebagai…", "Berkas", "ctrl-shift-s", Box::new(keys::SaveAs)),
+            action("Simpan semua", "Berkas", "ctrl-alt-s", Box::new(keys::SaveAll)),
+            action("Tutup tab", "Berkas", "ctrl-w", Box::new(keys::CloseTab)),
+            action("Urungkan", "Edit", "ctrl-z", Box::new(Undo)),
+            action("Ulangi", "Edit", "ctrl-y", Box::new(Redo)),
+            action("Pilih kata yang sama berikutnya", "Edit", "alt-j", Box::new(keys::SelectNext)),
+            action("Pilih semua kata yang sama", "Edit", "ctrl-shift-l", Box::new(keys::SelectSame)),
+            action("Komentar / batal komentar", "Edit", "ctrl-/", Box::new(keys::ToggleComment)),
+            action("Ke baris…", "Cari", "ctrl-g", Box::new(keys::GoToLine)),
+            action("Cari…", "Cari", "ctrl-f", Box::new(Search)),
+            action("Ganti…", "Cari", "ctrl-h", Box::new(Replace)),
+            action("Cari di folder…", "Cari", "ctrl-shift-f", Box::new(keys::FindInFolder)),
+            action("Bungkus kata", "Tampilan", "alt-z", Box::new(keys::ToggleWrap)),
+            action("Nomor baris", "Tampilan", "", Box::new(keys::ToggleNumbers)),
+            action("Tampilkan spasi", "Tampilan", "", Box::new(keys::ToggleSpaces)),
+            action("Ganti font…", "Tampilan", "", Box::new(keys::ChooseFont)),
+            action("Ganti mode terang / gelap", "Tampilan", "", Box::new(keys::ToggleTheme)),
+            action("Perbesar", "Tampilan", "ctrl-+", Box::new(keys::ZoomIn)),
+            action("Perkecil", "Tampilan", "ctrl--", Box::new(keys::ZoomOut)),
+            action("Ukuran normal", "Tampilan", "ctrl-0", Box::new(keys::ZoomReset)),
+        ];
+        let weak = cx.weak_entity();
+        for tool in Tool::ALL.iter().copied() {
+            let weak = weak.clone();
+            all.push(Entry {
+                label: tool.label().into(),
+                detail: "Alat teks".into(),
+                keys: TOOL_KEYS.iter().find(|(t, _)| *t == tool).map(|(_, k)| (*k).into()),
+                run: Rc::new(move |window, cx| {
+                    weak.update(cx, |this, cx| this.run_tool(tool, window, cx)).ok();
+                }),
+            });
+        }
+        for tab in &self.tabs {
+            let (weak, id) = (weak.clone(), tab.entity_id());
+            let t = tab.read(cx);
+            all.push(Entry {
+                label: t.title(),
+                detail: t.path().and_then(|p| p.parent()).map_or("Tab".into(), |p| p.display().to_string().into()),
+                keys: None,
+                run: Rc::new(move |window, cx| {
+                    weak.update(cx, |this, cx| {
+                        if let Some((pane, item)) = this.place_of(id, cx) {
+                            this.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx));
+                        }
+                    })
+                    .ok();
+                }),
+            });
+        }
+        all
+    }
+
+    pub(crate) fn open_palette(&mut self, start: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.entries(cx);
+        let palette = cx.new(|cx| Palette::new(entries, start, window, cx));
+        let sub = cx.subscribe_in(&palette, window, |this, _, e: &PaletteEvent, window, cx| {
+            this.close_palette(window, cx);
+            match e {
+                PaletteEvent::Closed => {}
+                // (it may change this very view, which is in use until this is over)
+                PaletteEvent::Run(entry) => {
+                    let run = entry.run.clone();
+                    window.defer(cx, move |window, cx| run(window, cx));
+                }
+                PaletteEvent::GoTo { line, column } => {
+                    if let Some(t) = this.active_tab(cx) {
+                        t.update(cx, |t, cx| t.go_to(*line, *column, window, cx));
+                    }
+                }
+            }
+        });
+        self.palette = Some((palette, sub));
+        cx.notify();
+    }
+
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+}

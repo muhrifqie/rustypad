@@ -127,7 +127,9 @@ impl Motion {
 mod tests {
     use super::*;
     use crate::motion::clock::Clock;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+
+    use web_time::Instant;
 
     const SPRINGS: [Spring; 3] = [Spring::critical(18.0), Spring::new(22.0, 0.82), Spring::new(14.0, 2.5)];
 

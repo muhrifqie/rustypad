@@ -19,10 +19,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Once;
-use std::time::Instant;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use web_time::Instant;
 use inal_ui::Theme;
 use inal_ui::icons::{IconName, icon};
 use inal_ui::look::Palette;
@@ -79,7 +79,7 @@ pub enum TabBadge {
     /// A red dot, at `opacity`.
     Error(f32),
     /// A dot that pulses once, `since` then.
-    Attention(std::time::Instant),
+    Attention(web_time::Instant),
 }
 
 impl TabBadge {
@@ -269,16 +269,16 @@ pub struct DraggedTab {
 }
 
 // sizes, in pixels
-const BAR_H: f32 = 34.0;
+const BAR_H: f32 = 40.0;
 /// The tabs stand on the content: nothing between them and the bar's lower edge.
-const TAB_H: f32 = 31.0;
+const TAB_H: f32 = 37.0;
 const TAB_TOP: f32 = 3.0;
 const TAB_GAP: f32 = 2.0;
 const BAR_PAD: f32 = 6.0;
-const BTN: f32 = 24.0;
+const BTN: f32 = 28.0;
 const GAP: f32 = 4.0;
 const MIN_PANE: f32 = 96.0;
-const LABEL: f32 = 12.0;
+const LABEL: f32 = 13.5;
 
 // springs
 const PILL: Spring = Spring::new(30.0, 0.8);

@@ -1,28 +1,39 @@
-//! One open file: the editor, what the file looked like on disk, and the find bar over it.
+//! One open file: the editor, what the file looked like on disk, and what is searched for in it.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{
-    Copy, Cut, Editor, EditorState, Escape, GutterStyle, IndentInline, Input, InputEvent, InputState, OutdentInline, Paste, Redo, Replace, Rope,
-    Search, SelectAll, Undo,
+    Copy, Cut, Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecoration, OverviewRulerDecorationCollection, Paste, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Redo, Rope, RopeExt as _,
+    SelectAll, TabSize, Undo,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use inal_panes::{PaneItem, TabBadge};
 use inal_ui::icons::IconName;
-use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, Theme};
 
+use crate::caret::Caret;
 use crate::document::{self, Encoding, Format, Loaded, Stamp};
-use crate::keys::{FindNext, FindPrev};
-use crate::motion::unfold;
+use crate::find::{self, Query, Replacement, Step};
+use crate::language;
+use crate::state::SavedTab;
+use crate::text_tools::{self, Edit, Tool};
+
+/// More matches than this are counted but not coloured.
+const MARKS_MAX: usize = 20_000;
+const CARETS_MAX: usize = 5_000;
+/// A text above this size is searched again only once typing pauses.
+const BIG: usize = 1_000_000;
 
 pub struct EditorTab {
     pub state: Entity<EditorState>,
+    caret: Entity<Caret>,
     path: Option<PathBuf>,
     /// The number in "Tanpa judul 2", for a tab that has no file yet.
     number: usize,
+    /// The language picked by hand; else the file's name says it.
+    picked: Option<&'static str>,
     format: Format,
     /// The format the file on disk has.
     saved_format: Format,
@@ -30,13 +41,32 @@ pub struct EditorTab {
     /// The text as it is on disk. A rope shares its pieces, so this is not a second copy.
     saved: Rope,
     dirty: bool,
-    find_input: Entity<InputState>,
-    replace_input: Entity<InputState>,
-    find_open: bool,
-    replace_mode: bool,
-    match_case: bool,
-    whole_word: bool,
+    /// Counts the changes of the text.
+    edits: u64,
+    /// The unsaved text's name in the data folder, and the change it was last written at.
+    backup: Option<String>,
+    backed_up: Option<u64>,
+    search: TabSearch,
     _subs: Vec<Subscription>,
+}
+
+/// What is searched for in this tab and where it is.
+struct TabSearch {
+    query: Option<Query>,
+    hits: Vec<Range<usize>>,
+    /// The change `hits` were found at.
+    at: Option<u64>,
+    marks: RangeDecorationCollection,
+    /// The match that is selected, and its stronger colour: the editor paints no selection while the find window has the keyboard.
+    here: Option<Range<usize>>,
+    here_mark: RangeDecorationCollection,
+    /// The same on the scrollbar.
+    ruler: OverviewRulerDecorationCollection,
+    /// The matches are coloured: the find window is open.
+    shown: bool,
+    /// Where to go once the search in hand is done.
+    then: Option<Step>,
+    task: Option<Task<()>>,
 }
 
 /// A finished save that the user should hear about.
@@ -57,6 +87,46 @@ impl EditorTab {
         Self::build(Some(path), 0, decoded.text, decoded.format, stamp, window, cx)
     }
 
+    /// A tab of the last run whose text was not saved. `on_disk` is its file as it is now.
+    pub fn from_unsaved(saved: &SavedTab, text: String, on_disk: Option<Loaded>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let now = on_disk.map(|l| (l.decoded, l.stamp));
+        let format = saved.format.or(now.as_ref().map(|(d, _)| d.format)).unwrap_or_default();
+        let mut this = Self::build(saved.path.clone(), saved.number, text, format, saved.stamp, window, cx);
+        this.saved = Rope::from("");
+        if let Some((decoded, stamp)) = now {
+            this.saved_format = decoded.format;
+            this.saved = Rope::from(decoded.text.as_str());
+            this.refresh_dirty(cx);
+            if !this.dirty {
+                this.stamp = stamp;
+            }
+        } else {
+            this.refresh_dirty(cx);
+        }
+        this.backup = saved.unsaved.clone();
+        this.backed_up = Some(0);
+        this.restore(saved, cx);
+        this
+    }
+
+    /// What the last run left of the tab, apart from its text.
+    pub fn restore(&mut self, saved: &SavedTab, cx: &mut Context<Self>) {
+        self.place_caret(saved.caret, cx);
+        if let Some((language, _)) = language::ALL.iter().find(|(l, _)| saved.language.as_deref() == Some(*l)) {
+            self.set_language(language, cx);
+        }
+    }
+
+    pub fn language(&self) -> &'static str {
+        self.picked.unwrap_or_else(|| language::of(self.path.as_deref()))
+    }
+
+    pub fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
+        self.picked = (language != language::of(self.path.as_deref())).then_some(language);
+        self.state.update(cx, |s, cx| s.set_highlighter(language, cx));
+        cx.notify();
+    }
+
     fn build(
         path: Option<PathBuf>,
         number: usize,
@@ -70,37 +140,34 @@ impl EditorTab {
             let s = Settings::get(cx);
             (s.word_wrap, s.line_numbers, s.show_spaces)
         };
+        let lang = language::of(path.as_deref());
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
-                // the built-in panel is English only: `render_find` drives the same search
+                // the built-in panel is English only and knows no regular expressions: see `FindPanel`
                 .searchable(false)
-                .folding(false)
-                .auto_close(false)
+                .language(lang)
+                .folding(true)
+                .auto_close(true)
+                .tab_size(TabSize { tab_size: 4, hard_tabs: false })
                 .soft_wrap(wrap)
                 .line_number(numbers)
                 .show_whitespaces(spaces)
                 .default_value(text)
         });
-        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Cari"));
-        let replace_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ganti dengan"));
+        let caret = cx.new(|cx| Caret::new(state.clone(), window, cx));
+        let marks = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
+        let here_mark = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
+        let ruler = state.update(cx, |s, cx| s.create_overview_ruler_decorations_collection(Vec::new(), cx));
         let subs = vec![
             cx.subscribe(&state, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
-                    this.refresh_dirty(cx);
+                    this.changed(cx);
                 }
             }),
             // the caret moved: the status bar shows where it is
-            cx.observe(&state, |_, _, cx| cx.notify()),
-            cx.subscribe(&find_input, |this, _, e: &InputEvent, cx| match e {
-                InputEvent::Change => this.run_query(cx),
-                InputEvent::PressEnter { shift: true, .. } => this.find_step(false, cx),
-                InputEvent::PressEnter { .. } => this.find_step(true, cx),
-                _ => {}
-            }),
-            cx.subscribe_in(&replace_input, window, |this, _, e: &InputEvent, window, cx| {
-                if matches!(e, InputEvent::PressEnter { .. }) {
-                    this.replace_one(window, cx);
-                }
+            cx.observe(&state, |this, _, cx| {
+                this.mark_here(cx);
+                cx.notify();
             }),
             cx.observe_global_in::<Settings>(window, |this, window, cx| {
                 let (wrap, numbers, spaces) = {
@@ -118,19 +185,19 @@ impl EditorTab {
         let saved = state.read(cx).text().clone();
         Self {
             state,
+            caret,
             path,
             number,
+            picked: None,
             format,
             saved_format: format,
             stamp,
             saved,
             dirty: false,
-            find_input,
-            replace_input,
-            find_open: false,
-            replace_mode: false,
-            match_case: false,
-            whole_word: false,
+            edits: 0,
+            backup: None,
+            backed_up: None,
+            search: TabSearch { query: None, hits: Vec::new(), at: None, marks, here: None, here_mark, ruler, shown: false, then: None, task: None },
             _subs: subs,
         }
     }
@@ -170,6 +237,16 @@ impl EditorTab {
         self.path.is_none() && self.state.read(cx).text().len() == 0
     }
 
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.edits += 1;
+        self.refresh_dirty(cx);
+        if self.search.shown && self.search.query.is_some() {
+            self.run_search(None, cx);
+        }
+        // (the text must be backed up again, also when it was unsaved before)
+        cx.notify();
+    }
+
     fn refresh_dirty(&mut self, cx: &mut Context<Self>) {
         let text = self.state.read(cx).text();
         let dirty = (self.path.is_some() && self.format != self.saved_format) || text.len() != self.saved.len() || *text != self.saved;
@@ -192,7 +269,12 @@ impl EditorTab {
             let (format, stamp) = done.map_err(|e| document::io_message(&e))?;
             let note = this.update(cx, |this, cx| {
                 let was = this.format.encoding;
+                let old = this.language();
                 this.path = Some(path);
+                let new = this.language();
+                if new != old {
+                    this.state.update(cx, |s, cx| s.set_highlighter(new, cx));
+                }
                 this.format = format;
                 this.saved_format = format;
                 this.stamp = stamp;
@@ -205,227 +287,289 @@ impl EditorTab {
         })
     }
 
-    // ---- find and replace ------------------------------------------------------------------------------------------
+    // ---- surviving a restart ---------------------------------------------------------------------------------------
 
-    pub fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.find_open = true;
-        self.replace_mode = replace;
-        let selected = self.state.read(cx).selected_value();
-        self.find_input.update(cx, |i, cx| {
-            if !selected.is_empty() && !selected.contains('\n') {
-                i.set_value(selected, window, cx);
+    /// How the tab is remembered. Unsaved text that has changed since it was last written is added to `texts`.
+    pub fn remember(&mut self, texts: &mut Vec<(String, Rope)>, cx: &App) -> SavedTab {
+        let s = self.state.read(cx);
+        if self.dirty {
+            let id = self.backup.get_or_insert_with(crate::session::new_id).clone();
+            if self.backed_up != Some(self.edits) {
+                texts.push((id, s.text().clone()));
+                self.backed_up = Some(self.edits);
             }
-            i.focus(window, cx);
-            i.select_all(window, cx);
-        });
-        self.run_query(cx);
-        cx.notify();
+        } else {
+            self.backup = None;
+            self.backed_up = None;
+        }
+        SavedTab {
+            path: self.path.clone(),
+            number: self.number,
+            unsaved: self.backup.clone(),
+            caret: s.cursor(),
+            format: Some(self.format),
+            stamp: self.stamp,
+            language: self.picked.map(Into::into),
+        }
     }
 
-    /// Hides the bar and leaves the match selected, ready to type over.
-    pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.find_open = false;
+    pub fn needs_backup(&self) -> bool {
+        self.dirty && self.backed_up != Some(self.edits)
+    }
+
+    /// Its file was deleted by someone else: this is the only copy, so it counts as unsaved.
+    pub fn check_file(&mut self, cx: &mut Context<Self>) {
+        if !self.dirty && self.path.as_ref().is_some_and(|p| !p.exists()) {
+            self.saved = Rope::from("");
+            self.stamp = None;
+            self.refresh_dirty(cx);
+        }
+    }
+
+    /// The last write failed: everything is written again next time.
+    pub fn forget_backup(&mut self) {
+        self.backed_up = None;
+    }
+
+    pub fn place_caret(&self, at: usize, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| s.set_selected_range(at..at, cx));
+    }
+
+    /// Selects the text at `range` in line `line`, as far as it is still there.
+    pub fn show_range(&self, line: usize, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            if let Some(range) = current_match(s) {
-                s.set_selected_range(range, cx);
-            }
-            s.close_search(cx);
-            s.focus(window, cx);
+            // (this scrolls to the line, setting the selection alone does not always)
+            s.set_cursor_position(gpui_kit::component::input::Position::new(line as u32, 0), window, cx);
+            let len = s.text().len();
+            s.set_selected_range(range.start.min(len)..range.end.min(len), cx);
         });
-        cx.notify();
     }
 
-    fn run_query(&mut self, cx: &mut Context<Self>) {
-        let query = self.find_input.read(cx).value().to_string();
-        let (case_insensitive, whole_word) = (!self.match_case, self.whole_word);
+    pub fn go_to(&self, line: usize, column: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            s.set_search_whole_word(whole_word, cx);
-            s.set_search_query(query, case_insensitive, cx);
-            if let Some(range) = current_match(s) {
-                s.set_selected_range(range, cx);
-            }
+            let line = line.clamp(1, s.text().lines_len()) - 1;
+            s.set_cursor_position(gpui_kit::component::input::Position::new(line as u32, column.saturating_sub(1) as u32), window, cx);
         });
-        cx.notify();
     }
 
-    pub fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+    // ---- text commands ---------------------------------------------------------------------------------------------
+
+    fn apply(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            let range = if forward { s.next_search_match(cx) } else { s.previous_search_match(cx) };
-            if let Some(range) = range {
-                s.set_selected_range(range, cx);
-            }
+            s.set_selected_range(edit.range, cx);
+            s.replace(edit.text, window, cx);
+            s.set_selected_range(edit.select, cx);
         });
-        cx.notify();
+        self.changed(cx);
     }
 
-    fn replace_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let with = self.replace_input.read(cx).value();
+    pub fn run_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let (text, selection) = self.text_and_selection(cx);
+        if let Some(edit) = text_tools::run(tool, &text, selection)? {
+            self.apply(edit, window, cx);
+        }
+        Ok(())
+    }
+
+    /// False when the file's language has no line comments.
+    pub fn toggle_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(sign) = language::comment(self.language(), self.path.as_deref()) else { return false };
+        let (text, selection) = self.text_and_selection(cx);
+        if let Some(edit) = text_tools::toggle_comment(&text, selection, sign) {
+            self.apply(edit, window, cx);
+        }
+        true
+    }
+
+    fn text_and_selection(&self, cx: &App) -> (String, Range<usize>) {
+        let s = self.state.read(cx);
+        (s.text().to_string(), s.selected_range())
+    }
+
+    /// Selects the word at the caret, then with every call one more place with the same text, each with a caret.
+    pub fn select_next(&mut self, cx: &mut Context<Self>) {
+        let (text, selection) = self.text_and_selection(cx);
         self.state.update(cx, |s, cx| {
-            if s.replace_current_search_match(&with, window, cx)
-                && let Some(range) = current_match(s)
-            {
-                s.set_selected_range(range, cx);
+            if selection.is_empty() {
+                let word = word_at(&text, selection.start);
+                return if word.is_empty() { } else { s.set_selected_range(word, cx) };
+            }
+            let taken: Vec<Range<usize>> = s.selections().into_iter().map(|(r, _)| r).collect();
+            let from = taken.iter().map(|r| r.end).max().unwrap_or(0);
+            let needle = &text[selection];
+            let next = text[from..].find(needle).map(|i| from + i).or_else(|| text.find(needle));
+            if let Some(r) = next.map(|i| i..i + needle.len()).filter(|r| !taken.contains(r)) {
+                s.add_selection(r, cx);
             }
         });
-        self.refresh_dirty(cx);
-        cx.notify();
     }
 
-    pub fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let with = self.replace_input.read(cx).value();
-        self.state.update(cx, |s, cx| s.replace_all_search_matches(&with, window, cx));
-        self.refresh_dirty(cx);
-        cx.notify();
-    }
-
-    fn render_find(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = *Theme::get(cx).palette();
-        let (label, none) = {
-            let m = &self.state.read(cx).search_session().matcher;
-            (m.label(), m.is_empty())
-        };
-        let asked = !self.find_input.read(cx).value().is_empty();
-        let field = |input: &Entity<InputState>| {
-            let focused = input.read(cx).focus_handle(cx).is_focused(window);
-            div()
-                .flex_1()
-                .min_w_0()
-                .h(px(28.))
-                .flex()
-                .items_center()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(if focused { p.accent } else { p.border })
-                .bg(p.tile_bg)
-                .child(Input::new(input).small().appearance(false).bordered(false).focus_bordered(false).w_full())
-        };
-        let text_button = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .flex_none()
-                .h(px(28.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.tile_bg)
-                .text_color(if none { p.text_tertiary } else { p.text })
-                .when(!none, |d| d.cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed)))
-                .child(label)
-        };
-        // both rows end in a block of this width, so the two fields line up
-        const SIDE: f32 = 236.;
-        div()
-            .id("find-bar")
-            .occlude()
-            .flex()
-            .flex_none()
-            .flex_col()
-            .gap(px(6.))
-            .px(px(10.))
-            .py(px(6.))
-            .text_xs()
-            .bg(p.bar_bg)
-            .border_b_1()
-            .border_color(p.divider)
-            // Tab goes between the two fields instead of leaving the bar
-            .on_action(cx.listener(|this, _: &IndentInline, window, cx| this.swap_field(window, cx)))
-            .on_action(cx.listener(|this, _: &OutdentInline, window, cx| this.swap_field(window, cx)))
-            .child(
-                div().flex().items_center().gap(px(8.)).child(field(&self.find_input)).child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .w(px(SIDE))
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(if asked && none { p.danger } else { p.text_secondary })
-                                .child(if asked && none { "Tidak ada".to_string() } else { label }),
-                        )
-                        .child(icon_button("find-case", IconName::CaseSensitive).tooltip("Bedakan huruf besar/kecil").active(self.match_case).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.match_case = !this.match_case;
-                                this.run_query(cx);
-                            }),
-                        ))
-                        .child(icon_button("find-word", IconName::WholeWord).tooltip("Kata utuh").active(self.whole_word).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.whole_word = !this.whole_word;
-                                this.run_query(cx);
-                            },
-                        )))
-                        .child(
-                            icon_button("find-prev", IconName::ChevronUp)
-                                .tooltip("Sebelumnya")
-                                .keys("shift-f3")
-                                .disabled(none)
-                                .on_click(cx.listener(|this, _, _, cx| this.find_step(false, cx))),
-                        )
-                        .child(
-                            icon_button("find-next", IconName::ChevronDown)
-                                .tooltip("Berikutnya")
-                                .keys("f3")
-                                .disabled(none)
-                                .on_click(cx.listener(|this, _, _, cx| this.find_step(true, cx))),
-                        )
-                        .child(
-                            icon_button("find-replace", IconName::Replace)
-                                .tooltip("Ganti")
-                                .keys("ctrl-h")
-                                .active(self.replace_mode)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.replace_mode = !this.replace_mode;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            icon_button("find-close", IconName::X)
-                                .tooltip("Tutup")
-                                .keys("escape")
-                                .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
-                        ),
-                ),
-            )
-            .when(self.replace_mode, |d| {
-                d.child(
-                    div().flex().items_center().gap(px(8.)).child(field(&self.replace_input)).child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .w(px(SIDE))
-                            .gap(px(6.))
-                            .child(text_button("replace-one", "Ganti").on_click(cx.listener(|this, _, window, cx| this.replace_one(window, cx))))
-                            .child(
-                                text_button("replace-all", "Ganti semua")
-                                    .on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))),
-                            ),
-                    ),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn swap_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.replace_mode {
+    pub fn select_same(&mut self, cx: &mut Context<Self>) {
+        let (text, mut selection) = self.text_and_selection(cx);
+        if selection.is_empty() {
+            selection = word_at(&text, selection.start);
+        }
+        if selection.is_empty() {
             return;
         }
-        let find = self.find_input.read(cx).focus_handle(cx);
-        let next = if find.is_focused(window) { self.replace_input.read(cx).focus_handle(cx) } else { find };
-        next.focus(window, cx);
+        let needle = &text[selection];
+        let all = text.match_indices(needle).take(CARETS_MAX).map(|(i, _)| (i..i + needle.len(), false)).collect();
+        self.state.update(cx, |s, cx| s.set_selections(all, cx));
+    }
+
+    /// Copying or cutting with nothing selected takes the whole line, as in Notepad++.
+    fn take_line(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, selection) = self.text_and_selection(cx);
+        if !selection.is_empty() || self.state.read(cx).selections().len() > 1 {
+            return;
+        }
+        let start = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
+        let end = text[start..].find('\n').map_or(text.len(), |i| start + i + 1);
+        cx.stop_propagation();
+        if start == end {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text[start..end].to_string()));
+        if cut {
+            self.apply(Edit { range: start..end, text: String::new(), select: start..start }, window, cx);
+        }
+    }
+
+    // ---- find and replace ------------------------------------------------------------------------------------------
+
+    /// Searches for `query` from now on. `go`: also move to the first match from the selection on.
+    pub fn set_query(&mut self, query: Option<Query>, shown: bool, go: bool, cx: &mut Context<Self>) {
+        self.search.query = query;
+        self.search.shown = shown;
+        self.search.at = None;
+        self.run_search(go.then_some(Step::Here), cx);
+    }
+
+    /// The find window closed: no colours, but F3 still knows what was searched for.
+    pub fn hide_matches(&mut self, cx: &mut Context<Self>) {
+        self.search.shown = false;
+        self.mark(cx);
         cx.notify();
+    }
+
+    fn run_search(&mut self, then: Option<Step>, cx: &mut Context<Self>) {
+        self.search.then = then.or(self.search.then);
+        let Some(query) = self.search.query.clone() else {
+            self.search.hits.clear();
+            self.search.task = None;
+            self.search.then = None;
+            self.mark(cx);
+            return cx.notify();
+        };
+        let (text, edits) = (self.state.read(cx).text().clone(), self.edits);
+        let wait = (text.len() > BIG && then.is_none()).then_some(Duration::from_millis(250));
+        self.search.task = Some(cx.spawn(async move |this, cx| {
+            if let Some(wait) = wait {
+                cx.background_executor().timer(wait).await;
+            }
+            let hits = cx.background_executor().spawn(async move { query.ranges(&text.to_string()) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.search.hits = hits;
+                this.search.at = Some(edits);
+                this.search.task = None;
+                this.mark(cx);
+                if let Some(step) = this.search.then.take() {
+                    this.go(step, cx);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Amber: the selection is the accent colour.
+    fn match_color(cx: &App) -> Hsla {
+        Hsla { a: if Theme::get(cx).palette().dark { 0.30 } else { 0.42 }, ..hsla(43. / 360., 0.95, 0.55, 1.) }
+    }
+
+    fn mark(&mut self, cx: &mut Context<Self>) {
+        let color = Self::match_color(cx);
+        let marks = if self.search.shown { &self.search.hits[..] } else { &[] };
+        self.search.ruler.set(marks.iter().take(MARKS_MAX).map(|r| OverviewRulerDecoration::new(r.clone()).with_color(Hsla { a: 0.9, ..color })).collect(), cx);
+        let marks = marks.iter().filter(|r| !r.is_empty()).take(MARKS_MAX);
+        let marks = marks.map(|r| RangeDecoration::new(r.clone()).with_style(RangeDecorationStyle::Fill).with_color(color)).collect();
+        self.search.marks.set(marks, cx);
+        self.mark_here(cx);
+    }
+
+    fn mark_here(&mut self, cx: &mut Context<Self>) {
+        let selection = self.state.read(cx).selected_range();
+        let hits = &self.search.hits;
+        let is_hit = self.search.shown && !selection.is_empty() && hits.binary_search_by_key(&selection.start, |h| h.start).is_ok_and(|i| hits[i] == selection);
+        let here = is_hit.then_some(selection);
+        if here != self.search.here {
+            let color = Hsla { h: 28. / 360., a: 0.6, ..Self::match_color(cx) };
+            let mark = here.iter().map(|r| RangeDecoration::new(r.clone()).with_style(RangeDecorationStyle::Fill).with_color(color)).collect();
+            self.search.here = here;
+            self.search.here_mark.set(mark, cx);
+        }
+    }
+
+    pub fn find_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        if self.search.at == Some(self.edits) { self.go(step, cx) } else { self.run_search(Some(step), cx) }
+    }
+
+    fn go(&mut self, step: Step, cx: &mut Context<Self>) {
+        let selection = self.state.read(cx).selected_range();
+        if let Some(range) = find::pick(&self.search.hits, &selection, step).map(|i| self.search.hits[i].clone()) {
+            self.state.update(cx, |s, cx| s.set_selected_range(range, cx));
+            cx.notify();
+        }
+    }
+
+    /// How many matches there are, and which one (from 1) is selected. `None` while nothing is searched for.
+    pub fn matches(&self, cx: &App) -> Option<(usize, Option<usize>)> {
+        self.search.query.as_ref()?;
+        let selection = self.state.read(cx).selected_range();
+        let hits = &self.search.hits;
+        let here = hits.binary_search_by_key(&selection.start, |h| h.start).ok().filter(|i| hits[*i] == selection);
+        Some((hits.len(), here.map(|i| i + 1)))
+    }
+
+    pub fn is_searching(&self) -> bool {
+        self.search.task.is_some()
+    }
+
+    /// Replaces the selected match and goes on to the next; with no match selected it only goes to one.
+    pub fn replace_one(&mut self, with: &Replacement, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(query) = self.search.query.clone() else { return };
+        let (text, selection) = {
+            let s = self.state.read(cx);
+            (s.text().to_string(), s.selected_range())
+        };
+        let Some(new) = query.replace_at(&text, &selection, with) else { return self.find_step(Step::Next, cx) };
+        self.state.update(cx, |s, cx| s.replace(new, window, cx));
+        self.changed(cx);
+        self.find_step(Step::Here, cx);
+    }
+
+    /// One undo takes it all back. Gives the number of replacements.
+    pub fn replace_all(&mut self, query: &Query, with: &Replacement, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        let (text, caret) = {
+            let s = self.state.read(cx);
+            (s.text().to_string(), s.cursor())
+        };
+        let (new, n) = query.replace_all(&text, with);
+        if n > 0 {
+            self.state.update(cx, |s, cx| {
+                s.set_selected_range(0..text.len(), cx);
+                s.replace(new, window, cx);
+                s.set_selected_range(caret..caret, cx);
+            });
+            self.changed(cx);
+        }
+        n
     }
 }
 
-fn current_match(s: &EditorState) -> Option<std::ops::Range<usize>> {
-    let m = &s.search_session().matcher;
-    m.current().and_then(|i| m.matched_ranges().get(i).cloned())
+fn word_at(text: &str, at: usize) -> Range<usize> {
+    let word = |c: &char| c.is_alphanumeric() || *c == '_';
+    let start = at - text[..at].chars().rev().take_while(word).map(char::len_utf8).sum::<usize>();
+    start..at + text[at..].chars().take_while(word).map(char::len_utf8).sum::<usize>()
 }
 
 impl Focusable for EditorTab {
@@ -435,32 +579,20 @@ impl Focusable for EditorTab {
 }
 
 impl Render for EditorTab {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let find = self.find_open.then(|| {
-            let bar = self.render_find(window, cx);
-            unfold(("find", self.replace_mode as usize), bar, if self.replace_mode { 75. } else { 41. }, cx)
-        });
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx);
         let fonts = &theme.fonts;
         let p = theme.palette();
         let gutter = GutterStyle::default().with_gap(px(14.)).with_line_number_color(p.text_tertiary).with_active_line_number_color(p.accent);
         div()
+            .capture_action(cx.listener(|this, _: &Cut, window, cx| this.take_line(true, window, cx)))
+            .capture_action(cx.listener(|this, _: &Copy, window, cx| this.take_line(false, window, cx)))
             .size_full()
             .flex()
             .flex_col()
             .bg(theme.terminal_background())
-            .on_action(cx.listener(|this, _: &Search, window, cx| this.open_find(false, window, cx)))
-            .on_action(cx.listener(|this, _: &Replace, window, cx| this.open_find(true, window, cx)))
-            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(true, cx)))
-            .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.find_step(false, cx)))
-            .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.find_open {
-                    this.close_find(window, cx);
-                }
-            }))
-            .when_some(find, |d, f| d.child(f))
             .child(
-                div().flex_1().min_h_0().child(
+                div().relative().flex_1().min_h_0().child(
                     Editor::new(&self.state)
                         .appearance(false)
                         .bordered(false)
@@ -479,7 +611,8 @@ impl Render for EditorTab {
                                 .separator()
                                 .menu("Pilih semua", Box::new(SelectAll))
                         }),
-                ),
+                )
+                .child(self.caret.clone()),
             )
     }
 }

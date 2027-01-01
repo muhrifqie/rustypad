@@ -204,6 +204,9 @@ impl Settings {
         static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let copy = next.clone();
+        #[cfg(target_family = "wasm")]
+        let _ = (copy, generation, &WRITING);
+        #[cfg(not(target_family = "wasm"))]
         std::thread::spawn(move || {
             let _one_at_a_time = WRITING.lock();
             if GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation {

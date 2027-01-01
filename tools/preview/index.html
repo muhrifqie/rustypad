@@ -1,80 +1,30 @@
 <!doctype html>
 <html lang="id">
+<head>
 <meta charset="utf-8">
-<title>RustyPad (dev)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustyPad (pratinjau)</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #16171a; color: #c9cbd1; font: 13px system-ui, sans-serif; overflow: hidden }
-  body { display: flex; flex-direction: column }
-  header { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid #2b2d33 }
-  header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8d9099 }
-  button { background: #24262b; color: inherit; border: 1px solid #34363d; border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer }
-  button:hover { background: #2d3036 }
-  #view { flex: 1; min-height: 0; outline: none; overflow: hidden }
-  canvas { display: block }
-  #keys { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0 }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  #note { position: fixed; inset: 0; display: grid; place-content: center; color: #aaa; font: 14px "Segoe UI", sans-serif; }
 </style>
-<header><span id="state">Menyambung…</span><button id="restart">Muat ulang versi terbaru</button></header>
-<div id="view"><canvas id="c"></canvas><textarea id="keys" aria-label="Ketikan untuk RustyPad" autocomplete="off" spellcheck="false"></textarea></div>
-<script>
-const view = document.getElementById('view'), c = document.getElementById('c'), state = document.getElementById('state'), keys = document.getElementById('keys')
-const ctx = c.getContext('2d'), dpr = () => window.devicePixelRatio || 1
-let queue = [], sending = false
-async function send(e) {
-  if (e) {
-    const last = queue[queue.length - 1]
-    if (e.t === 'move' && last && last.t === 'move') queue.pop()
-    queue.push(e)
+</head>
+<body>
+<div id="note">Memuat RustyPad…</div>
+<script type="module">
+  // Ctrl+scroll and the editor's shortcuts belong to the program, not to the browser
+  addEventListener("wheel", (e) => e.ctrlKey && e.preventDefault(), { passive: false, capture: true });
+  addEventListener("keydown", (e) => e.ctrlKey && "fshgonpw+-=0".includes(e.key.toLowerCase()) && e.preventDefault(), { capture: true });
+  const note = document.getElementById("note");
+  try {
+    const { default: init } = await import("./rustypad.js");
+    await init();
+    note.remove();
+  } catch (e) {
+    note.textContent = "Gagal memuat: " + e;
+    throw e;
   }
-  if (sending || !queue.length) return
-  sending = true
-  const batch = queue; queue = []
-  try { await fetch('/input', { method: 'POST', headers: { 'X-Preview': '1' }, body: JSON.stringify(batch) }) } catch {}
-  sending = false
-  send()
-}
-async function frames() {
-  let tag = ''
-  for (;;) {
-    try {
-      const r = await fetch('/frame?' + tag)
-      if (r.status === 200) {
-        tag = r.headers.get('Tag')
-        const b = await createImageBitmap(await r.blob())
-        if (c.width !== b.width || c.height !== b.height) {
-          c.width = b.width; c.height = b.height
-          c.style.width = b.width / dpr() + 'px'; c.style.height = b.height / dpr() + 'px'
-        }
-        ctx.drawImage(b, 0, 0)
-        const want = [target().w, target().h, b.width, b.height].join()
-        if (want !== tried && (Math.abs(b.width - target().w) > 2 || Math.abs(b.height - target().h) > 2)) { tried = want; fit() }
-        state.textContent = 'Jendela asli, versi dev. Klik dan ketik langsung di sini.'
-      } else if (r.status === 503) {
-        state.textContent = 'RustyPad tertutup. Klik tombol di kanan untuk membukanya lagi.'
-        await new Promise(f => setTimeout(f, 700))
-      }
-    } catch { state.textContent = 'Server preview mati.'; await new Promise(f => setTimeout(f, 1500)) }
-  }
-}
-const at = e => { const r = c.getBoundingClientRect(); return { x: (e.clientX - r.left) * dpr(), y: (e.clientY - r.top) * dpr() } }
-c.addEventListener('pointerdown', e => { e.preventDefault(); keys.focus(); c.setPointerCapture(e.pointerId); send({ t: 'down', b: e.button, ...at(e) }) })
-c.addEventListener('pointerup', e => send({ t: 'up', b: e.button, ...at(e) }))
-c.addEventListener('pointermove', e => send({ t: 'move', held: e.buttons, ...at(e) }))
-c.addEventListener('contextmenu', e => e.preventDefault())
-c.addEventListener('wheel', e => { e.preventDefault(); send({ t: 'wheel', d: -e.deltaY, ...at(e) }) }, { passive: false })
-// what is typed arrives as text of this field; every other key goes on as a key
-keys.addEventListener('input', e => { if (!e.isComposing && keys.value) { send({ t: 'text', s: keys.value }); keys.value = '' } })
-keys.addEventListener('compositionend', () => { if (keys.value) send({ t: 'text', s: keys.value }); keys.value = '' })
-keys.addEventListener('keydown', e => {
-  if (e.isComposing || ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return
-  if (e.key === 'Dead' || (e.key.length === 1 && (!(e.ctrlKey || e.altKey) || e.getModifierState('AltGraph')))) return
-  e.preventDefault()
-  send({ t: 'key', vk: e.keyCode, mods: [e.ctrlKey && 'ctrl', e.shiftKey && 'shift', e.altKey && 'alt'].filter(Boolean) })
-})
-document.getElementById('restart').onclick = () => { send({ t: 'restart' }); keys.focus() }
-let timer, tried = ''
-const target = () => ({ w: Math.round(view.clientWidth * dpr()), h: Math.round(view.clientHeight * dpr()) })
-const fit = () => send({ t: 'size', ...target() })
-new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(fit, 200) }).observe(view)
-frames()
-keys.focus()
 </script>
+</body>
+</html>

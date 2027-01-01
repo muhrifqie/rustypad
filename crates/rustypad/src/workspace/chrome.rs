@@ -8,18 +8,20 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use inal_panes::{ItemId, PaneId};
-use inal_ui::icons::{IconName, icon};
+use inal_ui::icons::IconName;
 use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, Theme};
 
 use super::{DEFAULT_FONT_SIZE, LOGO, STATUS_HEIGHT, Workspace};
 use crate::document::{Encoding, Eol, Format};
 use crate::keys;
+use crate::language;
 use crate::motion::{Enter, enter};
+use crate::text_tools::Tool;
 
 const TITLE_LEFT_PAD: f32 = 12.;
 const CAPTION_BUTTONS_W: f32 = 3. * 34.;
-const TOOLBAR_HEIGHT: f32 = 38.;
+const TOOLBAR_HEIGHT: f32 = 46.;
 /// Counting characters walks the whole selection on every frame: past this many bytes its size is shown instead.
 const COUNT_LIMIT: usize = 1_000_000;
 
@@ -27,11 +29,12 @@ const ENCODINGS: [Encoding; 5] = [Encoding::Utf8, Encoding::Utf8Bom, Encoding::U
 const EOLS: [(Eol, &str); 3] = [(Eol::CrLf, "Windows (CRLF)"), (Eol::Lf, "Unix (LF)"), (Eol::Cr, "Mac lama (CR)")];
 const THEMES: [(&str, &str); 5] =
     [("inherit", "Ikuti RustyFiles"), ("system", "Ikuti Windows"), ("light", "Terang"), ("dark", "Gelap"), ("black", "Hitam")];
-const MENUS: [(PopupKind, &str); 5] = [
+const MENUS: [(PopupKind, &str); 6] = [
     (PopupKind::File, "Berkas"),
     (PopupKind::Edit, "Edit"),
     (PopupKind::Find, "Cari"),
     (PopupKind::View, "Tampilan"),
+    (PopupKind::Tools, "Alat"),
     (PopupKind::Encode, "Enkode"),
 ];
 
@@ -41,8 +44,10 @@ pub(crate) enum PopupKind {
     Edit,
     Find,
     View,
+    Tools,
     Encode,
-    /// The status bar's own two.
+    /// The status bar's own three.
+    StatusLanguage,
     StatusEol,
     StatusEncoding,
     /// The list of open tabs, and one tab's menu: both open at the pointer.
@@ -61,9 +66,9 @@ impl Workspace {
 
     pub(crate) fn open_popup(&mut self, kind: PopupKind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab(cx) else { return };
-        let (format, editor) = {
+        let (format, language, editor) = {
             let t = tab.read(cx);
-            (t.format(), t.focus_handle(cx))
+            (t.format(), t.language(), t.focus_handle(cx))
         };
         let settings = Settings::get(cx).clone();
         let weak = cx.weak_entity();
@@ -108,13 +113,20 @@ impl Workspace {
                     .menu("Salin", Box::new(Copy))
                     .menu("Tempel", Box::new(Paste))
                     .separator()
-                    .menu("Pilih semua", Box::new(SelectAll)),
+                    .menu("Pilih semua", Box::new(SelectAll))
+                    .menu("Pilih kata yang sama berikutnya", Box::new(keys::SelectNext))
+                    .menu("Pilih semua kata yang sama", Box::new(keys::SelectSame))
+                    .separator()
+                    .menu("Komentar / batal komentar", Box::new(keys::ToggleComment)),
                 PopupKind::Find => m
                     .menu("Cari…", Box::new(Search))
                     .menu("Ganti…", Box::new(Replace))
+                    .menu("Cari di folder…", Box::new(keys::FindInFolder))
                     .separator()
                     .menu("Berikutnya", Box::new(keys::FindNext))
-                    .menu("Sebelumnya", Box::new(keys::FindPrev)),
+                    .menu("Sebelumnya", Box::new(keys::FindPrev))
+                    .separator()
+                    .menu("Ke baris…", Box::new(keys::GoToLine)),
                 PopupKind::View => m
                     .menu_with_check("Bungkus kata", settings.word_wrap, Box::new(keys::ToggleWrap))
                     .menu_with_check("Nomor baris", settings.line_numbers, Box::new(keys::ToggleNumbers))
@@ -124,6 +136,7 @@ impl Workspace {
                     .menu("Perkecil", Box::new(keys::ZoomOut))
                     .menu("Ukuran normal", Box::new(keys::ZoomReset))
                     .separator()
+                    .menu("Font…", Box::new(keys::ChooseFont))
                     .submenu("Tema", window, cx, move |m, _, _| {
                         THEMES.into_iter().fold(m, |m, (key, label)| {
                             m.item(
@@ -133,8 +146,26 @@ impl Workspace {
                             )
                         })
                     }),
+                PopupKind::Tools => {
+                    let m = m.menu("Semua perintah…", Box::new(keys::CommandPalette)).separator();
+                    let m = Tool::ALL.iter().enumerate().fold(m, |m, (i, tool)| {
+                        // a line between the groups: lines, order, letters, formats
+                        let m = if matches!(tool, Tool::SortAsc | Tool::Upper | Tool::JsonFormat) { m.separator() } else { m };
+                        m.menu(tool.label(), Box::new(keys::RunTool(i)))
+                    });
+                    m.max_h(px(860.).min(window.viewport_size().height - px(80.))).scrollable(true)
+                }
                 PopupKind::Encode => eol_items(encoding_items(m.label("Enkode"), format, &weak).separator().label("Akhir baris"), format, &weak),
                 PopupKind::StatusEncoding => encoding_items(m, format, &weak),
+                PopupKind::StatusLanguage => {
+                    let m = m.max_h(px(620.).min(window.viewport_size().height - px(80.))).scrollable(true);
+                    language::ALL.into_iter().fold(m, |m, (name, label)| {
+                        let weak = weak.clone();
+                        m.item(PopupMenuItem::new(label).checked(name == language).on_click(move |_, _, cx| {
+                            weak.update(cx, |this, cx| this.active_tab(cx).map(|t| t.update(cx, |t, cx| t.set_language(name, cx)))).ok();
+                        }))
+                    })
+                }
                 PopupKind::StatusEol => eol_items(m, format, &weak),
                 PopupKind::Tabs(_) => tabs.into_iter().fold(m.max_w(px(360.)).max_h(px(420.)).scrollable(true), |m, (pane, item, title, active)| {
                     let weak = weak.clone();
@@ -231,12 +262,12 @@ impl Workspace {
                     .relative()
                     // a hitbox of its own, so the title bar's drag area does not take the click
                     .occlude()
-                    .h(px(26.))
+                    .h(px(30.))
                     .px(px(9.))
                     .flex()
                     .items_center()
                     .rounded(px(6.))
-                    .text_size(px(12.5))
+                    .text_size(px(14.))
                     .text_color(if open { p.text } else { p.text_secondary })
                     .when(open, |d| d.bg(p.pressed))
                     .hover(move |s| s.bg(p.hover).text_color(p.text))
@@ -272,7 +303,7 @@ impl Workspace {
                     .items_center()
                     .gap(px(10.))
                     .pr(px(12.))
-                    .child(svg().path(LOGO).size(px(16.)).flex_none().text_color(p.accent))
+                    .child(svg().path(LOGO).size(px(18.)).flex_none().text_color(p.accent))
                     .child(menus)
                     .child(
                         div()
@@ -344,6 +375,7 @@ impl Workspace {
             .child(line())
             .child(button("find", IconName::Search, "Cari", Some("ctrl-f"), Box::new(Search)))
             .child(button("replace", IconName::Replace, "Ganti", Some("ctrl-h"), Box::new(Replace)))
+            .child(button("find-folder", IconName::FolderSearch, "Cari di folder", Some("ctrl-shift-f"), Box::new(keys::FindInFolder)))
             .child(line())
             .child(button("zoom-in", IconName::ZoomIn, "Perbesar", Some("ctrl-+"), Box::new(keys::ZoomIn)))
             .child(button("zoom-out", IconName::ZoomOut, "Perkecil", Some("ctrl--"), Box::new(keys::ZoomOut)))
@@ -351,6 +383,17 @@ impl Workspace {
             .child(button("wrap", IconName::TextWrap, "Bungkus kata", Some("alt-z"), Box::new(keys::ToggleWrap)).active(wrap))
             .child(button("spaces", IconName::Pilcrow, "Tampilkan spasi", None, Box::new(keys::ToggleSpaces)).active(spaces))
             .child(button("numbers", IconName::ListOrdered, "Nomor baris", None, Box::new(keys::ToggleNumbers)).active(numbers))
+            .child(line())
+            .child(button("palette", IconName::Command, "Semua perintah", Some("ctrl-shift-p"), Box::new(keys::CommandPalette)))
+            .child(button("font", IconName::ALargeSmall, "Font", None, Box::new(keys::ChooseFont)))
+            .child(div().flex_1())
+            .child(button(
+                "theme",
+                if p.dark { IconName::Sun } else { IconName::Moon },
+                if p.dark { "Mode terang" } else { "Mode gelap" },
+                None,
+                Box::new(keys::ToggleTheme),
+            ))
             .into_any_element()
     }
 
@@ -365,7 +408,7 @@ impl Workspace {
             .items_center()
             .h(px(STATUS_HEIGHT))
             .px(px(4.))
-            .text_size(px(11.5))
+            .text_size(px(13.))
             .text_color(p.text_secondary)
             .border_t_1()
             .border_color(p.divider)
@@ -381,7 +424,7 @@ impl Workspace {
             n if n > COUNT_LIMIT => Some(format!("{} byte terpilih", dots(n))),
             _ => Some(format!("{} terpilih", dots(text.slice(selection).chars().count()))),
         };
-        let kind: SharedString = if self.opening > 0 { "Membuka…".into() } else { file_kind(tab.path()) };
+        let kind: SharedString = if self.opening > 0 { "Membuka…".into() } else { file_kind(tab.language(), tab.path()) };
         let size = format!("{} byte", dots(text.len()));
         let lines = format!("{} baris", dots(text.lines_len()));
         let place = format!("Baris {}, Kolom {}", dots(at.line as usize + 1), dots(at.character as usize + 1));
@@ -391,9 +434,9 @@ impl Workspace {
         let line = || div().w(px(1.)).h(px(12.)).flex_none().bg(p.divider);
         let cell = || div().flex().flex_none().items_center().h_full().px(px(10.));
         let button = |id: &'static str| {
-            cell().id(id).relative().h(px(20.)).px(px(8.)).mx(px(2.)).rounded(px(5.)).cursor_pointer().hover(move |s| s.bg(p.hover).text_color(p.text))
+            cell().id(id).relative().h(px(24.)).px(px(9.)).mx(px(2.)).rounded(px(5.)).cursor_pointer().hover(move |s| s.bg(p.hover).text_color(p.text))
         };
-        let dropping = |id: &'static str, kind: PopupKind, label: &'static str, cx: &mut Context<Self>| {
+        let dropping = |id: &'static str, kind: PopupKind, label: SharedString, cx: &mut Context<Self>| {
             let open = self.is_open(kind);
             button(id)
                 .when(open, |d| d.bg(p.pressed).text_color(p.text))
@@ -408,7 +451,8 @@ impl Workspace {
                 )
                 .children(self.popup_under(kind, true, cx))
         };
-        bar.child(cell().gap(px(6.)).child(icon(IconName::FileText, px(12.), p.text_tertiary)).child(kind))
+        bar.child(dropping("status-language", PopupKind::StatusLanguage, kind, cx))
+            .when(self.backup_failed, |d| d.child(line()).child(cell().text_color(p.danger).child("Cadangan otomatis gagal")))
             .child(line())
             .child(cell().child(size))
             .child(line())
@@ -417,9 +461,9 @@ impl Workspace {
             .when_some(selected, |d, s| d.child(cell().text_color(p.accent).child(s)).child(line()))
             .child(cell().child(place))
             .child(line())
-            .child(dropping("status-eol", PopupKind::StatusEol, eol, cx))
+            .child(dropping("status-eol", PopupKind::StatusEol, eol.into(), cx))
             .child(line())
-            .child(dropping("status-encoding", PopupKind::StatusEncoding, format.encoding.label(), cx))
+            .child(dropping("status-encoding", PopupKind::StatusEncoding, format.encoding.label().into(), cx))
             .child(line())
             .child(
                 button("status-zoom")
@@ -462,20 +506,16 @@ fn dots(n: usize) -> String {
     out
 }
 
-fn file_kind(path: Option<&Path>) -> SharedString {
+fn file_kind(language: &str, path: Option<&Path>) -> SharedString {
+    if let Some((_, label)) = language::ALL.iter().find(|(l, _)| *l == language && language != "text") {
+        return (*label).into();
+    }
     let ext = path.and_then(Path::extension).map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "" | "txt" => "Teks biasa".into(),
         "log" => "Log".into(),
-        "md" | "markdown" => "Markdown".into(),
-        "js" | "mjs" | "cjs" | "jsx" => "JavaScript".into(),
-        "ts" | "tsx" => "TypeScript".into(),
-        "py" => "Python".into(),
-        "rs" => "Rust".into(),
         "ps1" => "PowerShell".into(),
         "bat" | "cmd" => "Batch".into(),
-        "sh" => "Shell".into(),
-        "yml" | "yaml" => "YAML".into(),
         other => other.to_uppercase().into(),
     }
 }

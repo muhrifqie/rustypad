@@ -23,10 +23,19 @@ serde.workspace = true
 toml.workspace = true
 anyhow.workspace = true
 log.workspace = true
-env_logger.workspace = true
+web-time.workspace = true
 futures.workspace = true
 encoding_rs.workspace = true
+regex.workspace = true
 raw-window-handle = "0.6"
+
+# the grammars are C, which the browser preview can't compile
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+env_logger.workspace = true
+gpui-kit = { workspace = true, features = ["tree-sitter-rust", "tree-sitter-python", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-html", "tree-sitter-css", "tree-sitter-markdown", "tree-sitter-toml", "tree-sitter-yaml", "tree-sitter-bash", "tree-sitter-sql", "tree-sitter-c", "tree-sitter-cpp", "tree-sitter-go", "tree-sitter-java", "tree-sitter-php"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui-kit = { workspace = true, features = ["syntect"] }
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

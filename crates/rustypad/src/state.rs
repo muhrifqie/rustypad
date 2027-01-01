@@ -1,9 +1,12 @@
-//! What RustyPad remembers between runs (`%APPDATA%\rustypad\state.toml`): the window's place and the open files. Read
-//! once at start; a missing or damaged file means the defaults and never stops the program.
+//! What RustyPad remembers between runs (`%APPDATA%\rustypad\state.toml`): the window's place, the open tabs and the find
+//! window's choices. Read once at start; a missing or damaged file means the defaults and never stops the program.
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use crate::document::{Format, Stamp};
+use crate::find::Options;
 
 pub const MIN_WIDTH: f32 = 420.;
 pub const MIN_HEIGHT: f32 = 280.;
@@ -28,11 +31,28 @@ pub struct SavedWindow {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SavedTab {
+    pub path: Option<PathBuf>,
+    /// The number in "Tanpa judul 2".
+    pub number: usize,
+    /// The text that was not saved, by its name in `unsaved/`.
+    pub unsaved: Option<String>,
+    pub caret: usize,
+    pub format: Option<Format>,
+    /// The file as it was when it was read: a change by another program since is noticed after a restart too.
+    pub stamp: Option<Stamp>,
+    /// The language that was picked by hand.
+    pub language: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
-    pub files: Vec<PathBuf>,
-    /// The file whose tab was in front.
-    pub active: Option<PathBuf>,
+    /// The tab in front, as its place in `tabs`.
+    pub active: usize,
     pub window: Option<SavedWindow>,
+    pub find: Options,
+    pub tabs: Vec<SavedTab>,
 }
 
 impl State {
@@ -40,15 +60,10 @@ impl State {
         toml::from_str(text).unwrap_or_default()
     }
 
-    pub fn load() -> State {
-        std::fs::read_to_string(inal_ui::paths::state_file()).map(|t| State::parse(&t)).unwrap_or_default()
-    }
-
-    pub fn save(&self) {
-        let text = toml::to_string_pretty(self).unwrap_or_default();
-        if let Err(e) = inal_ui::paths::write_atomic(&inal_ui::paths::state_file(), text.as_bytes()) {
-            log::warn!("saving state.toml: {e}");
-        }
+    /// The same but for where the carets are: not worth a write of its own.
+    pub fn same_work(&self, other: &State) -> bool {
+        let still = |s: &State| State { tabs: s.tabs.iter().map(|t| SavedTab { caret: 0, ..t.clone() }).collect(), ..s.clone() };
+        still(self) == still(other)
     }
 }
 
@@ -81,8 +96,19 @@ mod tests {
     #[test]
     fn round_trip() {
         let s = State {
-            files: vec![r"D:\a b\catatan.txt".into()],
-            active: Some(r"D:\a b\catatan.txt".into()),
+            tabs: vec![
+                SavedTab {
+                    path: Some(r"D:\a b\catatan.txt".into()),
+                    unsaved: Some("5f".into()),
+                    caret: 3,
+                    format: Some(Format::default()),
+                    stamp: Stamp::of(&std::env::current_exe().unwrap()),
+                    ..Default::default()
+                },
+                SavedTab { number: 2, ..Default::default() },
+            ],
+            active: 1,
+            find: Options { filter: "*.txt".into(), ..Default::default() },
             window: Some(SavedWindow { rect: Rect { x: 10., y: 20., w: 800., h: 600. }, maximized: true }),
         };
         assert_eq!(State::parse(&toml::to_string_pretty(&s).unwrap()), s);

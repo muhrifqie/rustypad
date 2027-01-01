@@ -2,10 +2,18 @@
 //! thread.
 
 mod chrome;
+mod search;
+mod tools;
 
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedReceiver;
+use gpui_kit::component::input::{Escape, Replace, Search};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use inal_panes::{ItemId, PaneGroup, PaneGroupEvent, PaneId};
@@ -13,18 +21,29 @@ use inal_ui::icons::IconName;
 use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, SettingsError, Theme};
 
-use crate::document::{self, Stamp};
+use crate::document::{self, Stamp, same_path};
+use crate::find::Step;
+use crate::find_panel::{FindPanel, Page};
+use crate::font_panel::FontPanel;
 use crate::glass::{Glass, Poll};
 use crate::keys;
 use crate::motion::{Enter, enter};
-use crate::state::{Rect, SavedWindow, State};
+use crate::palette::Palette;
+use crate::results::Results;
+use crate::session::{Restored, Session, Snapshot};
+use crate::state::{Rect, SavedTab, SavedWindow, State};
 use crate::tab::{EditorTab, SaveNote, TabItem};
 pub(crate) use chrome::{Popup, PopupKind};
+use search::FolderReplace;
+pub(crate) use tools::TOOL_KEYS;
 
 pub const LOGO: &str = "rustypad/icon.svg";
 
-const STATUS_HEIGHT: f32 = 26.;
+const STATUS_HEIGHT: f32 = 31.;
 const DEFAULT_FONT_SIZE: f32 = 14.;
+/// Changes are on disk this long after they are made; a big text, which takes longer to write, a little later.
+const BACKUP_AFTER: Duration = Duration::from_secs(1);
+const BIG: usize = 4_000_000;
 
 /// What happens once a file is saved.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,6 +61,7 @@ pub(crate) enum Question {
     Quit,
     /// The file changed on disk since it was read.
     Overwrite { tab: Entity<EditorTab>, after: After },
+    ReplaceInFiles(FolderReplace),
 }
 
 pub(crate) struct Toast {
@@ -65,9 +85,23 @@ pub struct Workspace {
     next_untitled: usize,
     /// How many files are being read.
     opening: usize,
-    state: State,
-    /// The open files are remembered. Not in a window started for given files: it must not replace the last session.
-    session: bool,
+    /// What is remembered between runs, unsaved text too.
+    session: Session,
+    /// The tabs of the last run that are still to be read.
+    pending: VecDeque<SavedTab>,
+    /// Tabs of the last run that could not be read: remembered, so the next start tries again.
+    unread: Vec<SavedTab>,
+    /// The unsaved texts that are on disk, by name.
+    backups: HashSet<String>,
+    /// What state.toml says.
+    remembered: Option<State>,
+    backup_failed: bool,
+    pub(crate) find: Entity<FindPanel>,
+    pub(crate) find_open: bool,
+    pub(crate) fonts: Option<(Entity<FontPanel>, Subscription)>,
+    pub(crate) results: Option<(Entity<Results>, Subscription)>,
+    pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
+    stop_scan: Arc<AtomicBool>,
     save_task: Option<Task<()>>,
     glass: Glass,
     glass_look: Option<([u8; 5], bool)>,
@@ -76,11 +110,13 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(files: Vec<PathBuf>, state: State, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(files: Vec<PathBuf>, session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let first = cx.new(|cx| EditorTab::untitled(1, window, cx));
         let panes = cx.new(|cx| PaneGroup::new(Box::new(TabItem(first.clone())), window, cx));
-        let subs = vec![
+        let find = cx.new(|cx| FindPanel::new(session.state.find.clone(), window, cx));
+        let mut subs = vec![
             cx.subscribe_in(&panes, window, Self::on_panes),
+            cx.subscribe_in(&find, window, Self::on_find),
             cx.observe_global_in::<Theme>(window, |this, window, cx| {
                 this.sync_backdrop(window, cx);
                 cx.notify();
@@ -94,10 +130,18 @@ impl Workspace {
                 Theme::set_system_dark(inal_ui::look::is_dark(window.appearance()), cx);
             }),
         ];
+        // Windows shuts down without closing the window first
+        subs.push(cx.on_app_quit(|this, cx| {
+            this.save_task = None;
+            this.forget_backups(cx);
+            if let Err(e) = this.snapshot(cx).0.write() {
+                log::warn!("remembering the tabs: {e}");
+            }
+            std::future::ready(())
+        }));
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| weak.upgrade().is_none_or(|ws| ws.update(cx, |ws, cx| ws.may_close(window, cx))));
 
-        let session = files.is_empty();
         let mut this = Self {
             panes,
             tabs: Vec::new(),
@@ -110,8 +154,18 @@ impl Workspace {
             next_toast: 1,
             next_untitled: 2,
             opening: 0,
-            state,
+            pending: session.state.tabs.clone().into(),
             session,
+            unread: Vec::new(),
+            backups: HashSet::new(),
+            remembered: None,
+            backup_failed: false,
+            find,
+            find_open: false,
+            fonts: None,
+            results: None,
+            palette: None,
+            stop_scan: Arc::default(),
             save_task: None,
             glass: Glass::default(),
             glass_look: None,
@@ -120,19 +174,31 @@ impl Workspace {
         };
         this.track(first, cx);
         this.sync_backdrop(window, cx);
-        if session {
-            let (files, active) = (this.state.files.clone(), this.state.active.clone());
-            this.open_paths(files, active, window, cx);
-        } else {
-            this.open_paths(files, None, window, cx);
-        }
+        this.restore(files, window, cx);
         this
+    }
+
+    /// Files handed over by later starts of the program.
+    pub fn listen(&mut self, mut requests: UnboundedReceiver<Vec<PathBuf>>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(files) = requests.next().await {
+                let open = this.update_in(cx, |this, window, cx| {
+                    window.activate_window();
+                    this.open_paths(files, window, cx);
+                });
+                if open.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn track(&mut self, tab: Entity<EditorTab>, cx: &mut Context<Self>) {
         let sub = cx.observe(&tab, |this, _, cx| {
             // the tab bar shows the name and the unsaved dot
             this.panes.update(cx, |_, cx| cx.notify());
+            this.remember_soon(cx);
             cx.notify();
         });
         self.tab_subs.push((tab.entity_id(), sub));
@@ -177,6 +243,10 @@ impl Workspace {
                 let open: Vec<EntityId> = self.panes.read(cx).items().map(|i| i.view().entity_id()).collect();
                 self.tabs.retain(|t| open.contains(&t.entity_id()));
                 self.tab_subs.retain(|(id, _)| open.contains(id));
+                if self.find_open {
+                    let tab = self.active_tab(cx);
+                    self.find.update(cx, |f, cx| f.set_tab(tab, cx));
+                }
                 self.remember_soon(cx);
             }
             _ => {}
@@ -203,13 +273,69 @@ impl Workspace {
         let asked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Buka".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = asked.await else { return };
-            let _ = this.update_in(cx, |this, window, cx| this.open_paths(paths, None, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.open_paths(paths, window, cx));
         })
         .detach();
     }
 
-    /// Opens the files one after the other, then shows `front` (or the last one).
-    pub fn open_paths(&mut self, paths: Vec<PathBuf>, front: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Brings back the tabs of the last run, unsaved text included, then opens `files`.
+    fn restore(&mut self, files: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.session.state.active;
+        self.next_untitled = self.pending.iter().map(|t| t.number).max().unwrap_or(0).max(1) + 1;
+        self.opening += self.pending.len();
+        cx.spawn_in(window, async move |this, cx| {
+            let (mut place, mut front) = (0, None);
+            while let Ok(Some((saved, read))) = this.update(cx, |this, _| this.pending.front().map(|t| (t.clone(), this.session.read(t)))) {
+                let got = cx.background_executor().spawn(async move { read() }).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.opening -= 1;
+                    this.pending.pop_front();
+                    match got {
+                        Ok(Restored::File(l)) => {
+                            this.add_loaded(l, window, cx);
+                            if let Some(t) = this.active_tab(cx) {
+                                t.update(cx, |t, cx| t.restore(&saved, cx));
+                            }
+                        }
+                        Ok(Restored::Unsaved { text, on_disk }) => {
+                            let mut saved = saved;
+                            if saved.path.is_none() && saved.number == 0 {
+                                saved.number = this.next_untitled;
+                                this.next_untitled += 1;
+                            }
+                            this.backups.extend(saved.unsaved.clone());
+                            let tab = cx.new(|cx| EditorTab::from_unsaved(&saved, text, on_disk, window, cx));
+                            this.replace_unused(tab, window, cx);
+                        }
+                        Err(e) => {
+                            let name = saved.path.as_deref().map_or_else(|| format!("Tanpa judul {}", saved.number), file_name);
+                            this.toast(format!("Gagal membuka {name}"), e.to_string(), true, cx);
+                            let deleted = matches!(&e, document::OpenError::Io(e) if e.kind() == std::io::ErrorKind::NotFound);
+                            if !deleted {
+                                this.unread.push(saved);
+                            }
+                        }
+                    }
+                    if place == active {
+                        front = this.active_tab(cx);
+                    }
+                    place += 1;
+                    cx.notify();
+                });
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some((pane, item)) = front.and_then(|t| this.place_of(t.entity_id(), cx)) {
+                    this.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx));
+                }
+                this.keep_question_focus(window, cx);
+                this.open_paths(files, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the files one after the other; the last one is shown.
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
@@ -234,20 +360,22 @@ impl Workspace {
                     cx.notify();
                 });
             }
-            if let Some(front) = front {
-                let _ = this.update_in(cx, |this, window, cx| this.show_open(&front, window, cx));
-            }
         })
         .detach();
     }
 
     fn add_loaded(&mut self, loaded: document::Loaded, window: &mut Window, cx: &mut Context<Self>) {
-        let unused = self.active_tab(cx).filter(|t| t.read(cx).is_untouched(cx)).and_then(|t| self.place_of(t.entity_id(), cx));
         if loaded.decoded.mixed_eol {
             let body = format!("Saat disimpan, semua baris memakai {}.", loaded.decoded.format.eol.label());
             self.toast(format!("{}: akhir baris campuran", file_name(&loaded.path)), body, false, cx);
         }
         let tab = cx.new(|cx| EditorTab::from_loaded(loaded, window, cx));
+        self.replace_unused(tab, window, cx);
+    }
+
+    /// Adds the tab, in the place of an empty one nobody has used.
+    fn replace_unused(&mut self, tab: Entity<EditorTab>, window: &mut Window, cx: &mut Context<Self>) {
+        let unused = self.active_tab(cx).filter(|t| t.read(cx).is_untouched(cx)).and_then(|t| self.place_of(t.entity_id(), cx));
         self.add(tab, window, cx);
         if let Some((pane, item)) = unused {
             self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
@@ -339,14 +467,23 @@ impl Workspace {
         self.tabs.iter().filter(|t| t.read(cx).is_dirty())
     }
 
-    /// Windows asks to close the window. With unsaved text the user is asked first.
+    /// Windows asks to close the window. Unsaved text is kept for the next start; only when that fails the user is asked.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.unsaved(cx).next().is_some() {
-            self.ask(Question::Quit, window, cx);
-            return false;
+        match self.keep_everything(window, cx) {
+            Ok(()) => {
+                // while the window still has its handle
+                self.glass.stop();
+                true
+            }
+            Err(e) => {
+                self.toast("Catatan tidak bisa disimpan otomatis", document::io_message(&e), true, cx);
+                if self.unsaved(cx).next().is_none() {
+                    return true;
+                }
+                self.ask(Question::Quit, window, cx);
+                false
+            }
         }
-        self.leave(window, cx);
-        true
     }
 
     fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -365,28 +502,67 @@ impl Workspace {
     }
 
     fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave(window, cx);
+        if let Err(e) = self.keep_everything(window, cx) {
+            log::warn!("remembering the tabs: {e}");
+        }
+        self.glass.stop();
         window.remove_window();
     }
 
-    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn keep_everything(&mut self, window: &mut Window, cx: &mut Context<Self>) -> std::io::Result<()> {
         self.save_task = None;
+        // a write still under way may fail unheard: everything unsaved is written once more
+        self.forget_backups(cx);
+        for t in &self.tabs {
+            t.update(cx, |t, cx| t.check_file(cx));
+        }
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Maximized(b) => (b, true),
             WindowBounds::Windowed(b) | WindowBounds::Fullscreen(b) => (b, false),
         };
         let rect = Rect { x: bounds.origin.x.into(), y: bounds.origin.y.into(), w: bounds.size.width.into(), h: bounds.size.height.into() };
-        self.state.window = Some(SavedWindow { rect, maximized });
-        self.collect_files(cx);
-        self.state.save();
-        // while the window still has its handle
-        self.glass.stop();
+        self.session.state.window = Some(SavedWindow { rect, maximized });
+        let (snapshot, _) = self.snapshot(cx);
+        let done = snapshot.write();
+        if done.is_err() {
+            self.forget_backups(cx);
+        }
+        done
     }
 
-    fn collect_files(&mut self, cx: &App) {
-        if self.session {
-            self.state.files = self.panes.read(cx).items().filter_map(|i| self.path_of(i.view().entity_id(), cx)).collect();
-            self.state.active = self.active_tab(cx).and_then(|t| t.read(cx).path().map(Path::to_path_buf));
+    /// Everything as it is now: the tabs in their order, those not read yet too, and the texts to write. Also gives the
+    /// names of the texts that are no longer needed.
+    fn snapshot(&mut self, cx: &mut Context<Self>) -> (Snapshot, Vec<String>) {
+        let order: Vec<EntityId> = self.panes.read(cx).items().map(|i| i.view().entity_id()).collect();
+        let front = self.active_tab(cx);
+        let (mut tabs, mut texts, mut active) = (Vec::new(), Vec::new(), 0);
+        for id in order {
+            let Some(tab) = self.tabs.iter().find(|t| t.entity_id() == id).cloned() else { continue };
+            if tab.read(cx).is_untouched(cx) {
+                continue;
+            }
+            if front.as_ref() == Some(&tab) {
+                active = tabs.len();
+            }
+            tabs.push(tab.update(cx, |t, cx| t.remember(&mut texts, cx)));
+        }
+        if !self.pending.is_empty() {
+            active = self.session.state.active;
+            tabs.extend(self.pending.iter().cloned());
+        }
+        tabs.extend(self.unread.iter().cloned());
+        let used: HashSet<String> = tabs.iter().filter_map(|t| t.unsaved.clone()).collect();
+        let gone: Vec<String> = self.backups.iter().filter(|id| !used.contains(*id)).cloned().collect();
+        self.backups.extend(texts.iter().map(|(id, _)| id.clone()));
+        self.session.state.tabs = tabs;
+        self.session.state.active = active;
+        (self.session.snapshot(texts, gone.clone()), gone)
+    }
+
+    fn forget_backups(&mut self, cx: &mut Context<Self>) {
+        self.remembered = None;
+        for t in &self.tabs {
+            t.update(cx, |t, _| t.forget_backup());
         }
     }
 
@@ -394,21 +570,49 @@ impl Workspace {
         self.tabs.iter().find(|t| t.entity_id() == tab)?.read(cx).path().map(Path::to_path_buf)
     }
 
-    /// Saves the list of open files a moment after the last change.
+    /// Writes what changed a moment from now. More changes until then do not put it off: someone who never pauses
+    /// typing is covered too.
     fn remember_soon(&mut self, cx: &mut Context<Self>) {
-        // (while files are still opening the list is incomplete)
-        if !self.session || self.opening > 0 {
+        if self.save_task.is_some() {
             return;
         }
+        let big = self.unsaved(cx).any(|t| t.read(cx).state.read(cx).text().len() > BIG);
+        let wait = if big || self.backup_failed { BACKUP_AFTER * 5 } else { BACKUP_AFTER };
         self.save_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(500)).await;
-            let Ok(state) = this.update(cx, |this, cx| {
-                this.collect_files(cx);
-                this.state.clone()
+            cx.background_executor().timer(wait).await;
+            let Ok(Some((snapshot, gone))) = this.update(cx, |this, cx| {
+                let (snapshot, gone) = this.snapshot(cx);
+                let same = this.remembered.as_ref().is_some_and(|r| r.same_work(&this.session.state));
+                if same && gone.is_empty() && !snapshot.has_texts() {
+                    this.save_task = None;
+                    return None;
+                }
+                this.remembered = Some(this.session.state.clone());
+                Some((snapshot, gone))
             }) else {
                 return;
             };
-            cx.background_executor().spawn(async move { state.save() }).await;
+            let done = cx.background_executor().spawn(async move { snapshot.write() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.save_task = None;
+                match done {
+                    Ok(()) => {
+                        this.backups.retain(|id| !gone.contains(id));
+                        this.backup_failed = false;
+                        // what was typed while it was being written
+                        if this.tabs.iter().any(|t| t.read(cx).needs_backup()) {
+                            this.remember_soon(cx);
+                        }
+                    }
+                    Err(e) => {
+                        this.forget_backups(cx);
+                        if !std::mem::replace(&mut this.backup_failed, true) {
+                            this.toast("Catatan tidak bisa disimpan otomatis", document::io_message(&e), true, cx);
+                        }
+                        this.remember_soon(cx);
+                    }
+                }
+            });
         }));
     }
 
@@ -446,6 +650,7 @@ impl Workspace {
         match q {
             Question::CloseTab { pane, item, tab } => self.save(tab, After::CloseTab(pane, item), window, cx),
             Question::Quit => self.save_all_then_quit(window, cx),
+            Question::ReplaceInFiles(job) => self.replace_in_files(job, window, cx),
             Question::Overwrite { tab, after } => {
                 let path = tab.read(cx).path().map(Path::to_path_buf);
                 if let Some(path) = path {
@@ -456,7 +661,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn answer_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn answer_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(q) = self.question.take() else { return };
         match q {
             Question::CloseTab { pane, item, .. } => {
@@ -464,6 +669,7 @@ impl Workspace {
                 self.focus_editor(window, cx);
             }
             Question::Quit => self.quit(window, cx),
+            Question::ReplaceInFiles(_) => self.focus_editor(window, cx),
             Question::Overwrite { tab, after } => {
                 self.focus_editor(window, cx);
                 self.save_as(tab, after, window, cx);
@@ -598,7 +804,7 @@ impl Workspace {
                             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t.title.clone()))
                             .child(div().text_color(p.text_secondary).child(t.body.clone())),
                     )
-                    .child(icon_button(("toast-close", id as usize), IconName::X).size(px(20.)).on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx)))),
+                    .child(icon_button(("toast-close", id as usize), IconName::X).size(px(24.)).on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx)))),
                 Enter::Left,
                 cx,
             ));
@@ -623,6 +829,12 @@ impl Workspace {
                 "Simpan sebagai…",
                 "Timpa",
             ),
+            Question::ReplaceInFiles(job) => (
+                "Ganti di banyak berkas?",
+                format!("{} kecocokan di {} berkas akan diganti langsung di disk. Ini tidak bisa diurungkan.", job.count, job.files.len()),
+                "",
+                "Ganti semua",
+            ),
         };
         let button = |id: &'static str, label: &'static str| {
             div().id(id).px(px(12.)).py(px(6.)).rounded(px(7.)).border_1().text_xs().cursor_pointer().child(label)
@@ -646,7 +858,7 @@ impl Workspace {
                                 .justify_end()
                                 .gap(px(8.))
                                 .child(plain("question-cancel", "Batal").on_click(cx.listener(|this, _, window, cx| this.answer_cancel(window, cx))))
-                                .child(plain("question-discard", discard).on_click(cx.listener(|this, _, window, cx| this.answer_discard(window, cx))))
+                                .when(!discard.is_empty(), |d| d.child(plain("question-discard", discard).on_click(cx.listener(|this, _, window, cx| this.answer_discard(window, cx)))))
                                 .child(
                                     button("question-save", save)
                                         .bg(p.accent)
@@ -672,10 +884,6 @@ impl Workspace {
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
-}
-
-fn same_path(a: &Path, b: &Path) -> bool {
-    if cfg!(windows) { a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase() } else { a == b }
 }
 
 fn documents_dir() -> PathBuf {
@@ -716,8 +924,8 @@ impl Render for Workspace {
         let toasts = self.render_toasts(cx);
         let question = self.render_question(cx);
         let accent = p.accent;
-        div()
-            .id("workspace")
+        let root = div().id("workspace");
+        self.tool_actions(root, cx)
             // no shortcuts behind a question
             .key_context(if self.question.is_some() { "Question" } else { keys::CONTEXT })
             .track_focus(&self.focus_handle)
@@ -759,6 +967,17 @@ impl Render for Workspace {
                     window.remove_window();
                 }
             }))
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.open_find(Page::Find, window, cx)))
+            .on_action(cx.listener(|this, _: &Replace, window, cx| this.open_find(Page::Replace, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::FindInFolder, window, cx| this.open_find(Page::Folder, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::FindNext, window, cx| this.find_step(Step::Next, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::FindPrev, window, cx| this.find_step(Step::Prev, window, cx)))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::ChooseFont, window, cx| this.open_fonts(window, cx)))
+            .on_action(|_: &keys::ToggleTheme, _, cx| {
+                let next = if Theme::get(cx).palette().dark { "light" } else { "dark" };
+                Settings::update(cx, |s| s.theme = next.into());
+            })
             .on_action(|_: &keys::ToggleNumbers, _, cx| Settings::update(cx, |s| s.line_numbers = !s.line_numbers))
             .on_action(|_: &keys::ToggleSpaces, _, cx| Settings::update(cx, |s| s.show_spaces = !s.show_spaces))
             .on_action(|_: &keys::ToggleWrap, _, cx| Settings::update(cx, |s| s.word_wrap = !s.word_wrap))
@@ -768,13 +987,17 @@ impl Render for Workspace {
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(Hsla { a: 0.08, ..accent }))
             .on_drop(cx.listener(|this, d: &ExternalPaths, window, cx| {
                 if this.question.is_none() {
-                    this.open_paths(d.paths().to_vec(), None, window, cx);
+                    this.open_paths(d.paths().to_vec(), window, cx);
                 }
             }))
             .child(title_bar)
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(self.panes.clone()))
+            .children(self.results.as_ref().map(|(r, _)| r.clone()))
             .child(status_bar)
+            .when(self.find_open, |d| d.child(self.find.clone()))
+            .children(self.fonts.as_ref().map(|(f, _)| f.clone()))
+            .children(self.palette.as_ref().map(|(p, _)| p.clone()))
             .children(popup)
             .when_some(toasts, |d, t| d.child(t))
             .when_some(question, |d, q| d.child(q))

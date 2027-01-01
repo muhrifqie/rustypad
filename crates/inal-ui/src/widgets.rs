@@ -29,7 +29,7 @@ pub fn icon_button(id: impl Into<ElementId>, icon: IconName) -> IconButton {
     IconButton {
         id: id.into(),
         icon,
-        size: px(28.),
+        size: px(33.),
         tooltip: None,
         keys: None,
         active: false,

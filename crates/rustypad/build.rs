@@ -4,6 +4,14 @@
 fn main() {
     println!("cargo:rerun-if-changed=rustypad.rc");
     println!("cargo:rerun-if-changed=assets/rustypad.ico");
+    if std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm") {
+        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+        let fonts = std::path::PathBuf::from(std::env::var("WINDIR").expect("the preview is built on Windows")).join("Fonts");
+        for name in ["CascadiaMono.ttf", "consola.ttf", "cour.ttf", "arial.ttf"] {
+            std::fs::copy(fonts.join(name), out.join(name)).expect("copy a Windows font for the preview");
+        }
+        return;
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

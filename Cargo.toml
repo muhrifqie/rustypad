@@ -28,6 +28,9 @@ futures = "0.3"
 dirs = "6"
 # reading and writing files that are not UTF-8
 encoding_rs = "0.8"
+regex = "1"
+# std's clock panics in a browser (the dev preview); natively this is std's
+web-time = "1"
 
 # HyperGlass, rustyfiles' live glass backdrop (Windows only), from rustyfiles' repository at a fixed commit.
 # To work on it next to a rustyfiles checkout, override it locally (not committed):
@@ -40,6 +43,7 @@ windows = { version = "0.62", features = [
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Registry",
     "Win32_System_Threading",

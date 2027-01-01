@@ -374,6 +374,8 @@ pub fn apply_kit(cx: &mut App) {
     // window from the tokens. An edit through `global_mut` left the registered theme's opaque background there, over
     // HyperGlass and Mica.
     KitTheme::update(cx, |kit| {
+        // the window's rem: every `text_xs` and every part of the kit grows with it
+        kit.font_size = gpui_kit::px(18.);
         kit.font_family = fonts.ui_family.clone();
         kit.mono_font_family = fonts.mono_family.clone();
         kit::apply_to_kit(&look, &mut kit.colors);

@@ -25,7 +25,8 @@ pub fn apply_to_kit(look: &Look, colors: &mut ThemeColor) {
     colors.table_hover = p.hover;
     colors.list_active = p.selection;
     colors.table_active = p.selection;
-    colors.selection = p.selection;
+    // text needs a clearer mark than a list row
+    colors.selection = gpui_kit::Hsla { a: if p.dark { 0.34 } else { 0.24 }, ..p.accent };
     colors.table_head = p.content_bg;
     colors.table_even = p.stripe();
     colors.title_bar = p.titlebar_bg;
