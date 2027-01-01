@@ -29,6 +29,14 @@ impl Status {
         }
     }
 
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Used => "Digunakan",
+            Status::Dead => "Mati",
+            Status::Active => "Aktif",
+        }
+    }
+
     fn of(word: &str) -> Option<Self> {
         let is = |list: &[&str]| list.contains(&word);
         if is(&USED) {
@@ -70,7 +78,7 @@ pub struct Counts {
 }
 
 /// The sign counts only at a line's start or after a space, so a web address has none.
-fn comment_at(line: &str, sign: &str) -> Option<usize> {
+pub fn comment_at(line: &str, sign: &str) -> Option<usize> {
     line.match_indices(sign).map(|(i, _)| i).find(|i| line[..*i].chars().next_back().is_none_or(char::is_whitespace))
 }
 

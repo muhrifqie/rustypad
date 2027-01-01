@@ -34,6 +34,13 @@ impl Workspace {
         self.active_tab(cx).is_some_and(|t| t.read(cx).focus_handle(cx).is_focused(window))
     }
 
+    fn go_to_bookmark(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab(cx) else { return };
+        if !tab.update(cx, |t, cx| t.go_to_bookmark(back, cx)) {
+            self.toast("Penanda baris", "Belum ada penanda. Ctrl+F2 menandai baris kursor.", false, cx);
+        }
+    }
+
     fn mark_lines(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab(cx).filter(|_| self.in_text(window, cx)) else { return };
         if !tab.update(cx, |t, cx| t.mark_lines(status, window, cx)) {
@@ -51,6 +58,18 @@ impl Workspace {
             let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) else { return };
             if !tab.update(cx, |t, cx| t.toggle_comment(window, cx)) {
                 this.toast("Komentar", "Jenis berkas ini tidak punya komentar per baris.", false, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &keys::ToggleBookmark, window, cx| {
+            if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {
+                tab.update(cx, |t, cx| t.toggle_bookmark(cx));
+            }
+        }))
+        .on_action(cx.listener(|this, _: &keys::NextBookmark, _, cx| this.go_to_bookmark(false, cx)))
+        .on_action(cx.listener(|this, _: &keys::PrevBookmark, _, cx| this.go_to_bookmark(true, cx)))
+        .on_action(cx.listener(|this, _: &keys::ToggleTable, window, cx| {
+            if let Some(tab) = this.active_tab(cx) {
+                tab.update(cx, |t, cx| t.toggle_table(window, cx));
             }
         }))
         .on_action(cx.listener(|this, _: &keys::MarkUsed, window, cx| this.mark_lines(Status::Used, window, cx)))
@@ -98,6 +117,11 @@ impl Workspace {
             action("Cari…", "Cari", "ctrl-f", Box::new(Search)),
             action("Ganti…", "Cari", "ctrl-h", Box::new(Replace)),
             action("Cari di folder…", "Cari", "ctrl-shift-f", Box::new(keys::FindInFolder)),
+            action("Saring baris…", "Cari", "ctrl-alt-f", Box::new(keys::FilterLines)),
+            action("Pasang / lepas penanda baris", "Cari", "ctrl-f2", Box::new(keys::ToggleBookmark)),
+            action("Ke penanda berikutnya", "Cari", "f2", Box::new(keys::NextBookmark)),
+            action("Ke penanda sebelumnya", "Cari", "shift-f2", Box::new(keys::PrevBookmark)),
+            action("Mode tabel", "Tampilan", "ctrl-shift-t", Box::new(keys::ToggleTable)),
             action("Bungkus kata", "Tampilan", "alt-z", Box::new(keys::ToggleWrap)),
             action("Nomor baris", "Tampilan", "", Box::new(keys::ToggleNumbers)),
             action("Tampilkan spasi", "Tampilan", "", Box::new(keys::ToggleSpaces)),

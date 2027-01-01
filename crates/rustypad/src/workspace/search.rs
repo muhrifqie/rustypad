@@ -101,6 +101,13 @@ impl Workspace {
                 })
                 .detach();
             }
+            FindEvent::Open(text) => {
+                self.new_tab(window, cx);
+                if let Some(tab) = self.active_tab(cx) {
+                    tab.update(cx, |t, cx| t.fill(text.clone(), window, cx));
+                }
+            }
+            FindEvent::Tell(title, text) => self.toast(*title, text.clone(), false, cx),
             FindEvent::Stop => self.stop_scan.store(true, Ordering::Relaxed),
             FindEvent::Scan(s) => self.scan(s, None, window, cx),
             FindEvent::Replace(s, with) => self.scan(s, Some(with.clone()), window, cx),

@@ -570,3 +570,88 @@ fn lines_are_marked_and_counted(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-z ctrl-z ctrl-z");
     assert_eq!(text(&ws, cx), "// akun\na@b.c|satu\na@b.c|dua //punya Budi\n\na@b.c|tiga");
 }
+
+#[gpui::test]
+fn lines_are_picked_copied_and_removed(cx: &mut TestAppContext) {
+    use crate::notes::Kind;
+    let dir = temp_dir("lines");
+    let file = write(&dir.join("a.txt"), b"a@x.id|1 //digunakan\nb@x.id|2\nc@y.id|3\n\nd@x.id|4");
+    let (ws, cx) = start(vec![file], cx);
+    cx.simulate_keystrokes("ctrl-alt-f");
+    let find = ws.read_with(cx, |ws, _| ws.find.clone());
+    assert!(find.read_with(cx, |f, _| f.page == Page::Lines));
+    cx.simulate_input("x.id");
+    find.update(cx, |f, cx| f.set_lines(false, Some(Kind::Open), cx));
+    find.update(cx, |f, cx| f.copy_lines(cx));
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("b@x.id|2\nd@x.id|4"));
+    find.update_in(cx, |f, window, cx| f.remove_lines(window, cx));
+    assert_eq!(text(&ws, cx), "a@x.id|1 //digunakan\nc@y.id|3\n");
+    find.update(cx, |f, cx| f.set_lines(true, None, cx));
+    find.update(cx, |f, cx| f.open_lines(cx));
+    cx.run_until_parked();
+    assert_eq!(titles(&ws, cx).len(), 2);
+    assert_eq!(text(&ws, cx), "c@y.id|3");
+}
+
+#[gpui::test]
+fn bookmarks_follow_their_lines(cx: &mut TestAppContext) {
+    let (data, dir) = (temp_dir("bookmarks-data"), temp_dir("bookmarks"));
+    let file = write(&dir.join("a.txt"), b"satu\ndua\ntiga\nempat");
+    let (ws, cx) = start_in(data, vec![file], cx);
+    cx.simulate_keystrokes("down ctrl-f2 down down ctrl-f2 ctrl-home enter f2");
+    cx.simulate_input("x");
+    assert_eq!(text(&ws, cx), "\nsatu\nxdua\ntiga\nempat");
+    cx.simulate_keystrokes("f2");
+    cx.simulate_input("y");
+    cx.simulate_keystrokes("f2 shift-f2");
+    cx.simulate_input("z");
+    assert_eq!(text(&ws, cx), "\nsatu\nxdua\ntiga\nzyempat");
+}
+
+#[gpui::test]
+fn a_table_copies_columns_and_marks_lines(cx: &mut TestAppContext) {
+    let dir = temp_dir("table");
+    let file = write(&dir.join("a.txt"), b"// akun\na@x.id|satu\nb@x.id|dua");
+    let (ws, cx) = start(vec![file], cx);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    let tab = active(&ws, cx);
+    let column = |i: usize, cx: &VisualTestContext| tab.read_with(cx, |t, cx| t.table_column(i, cx));
+    assert_eq!(column(0, cx).as_deref(), Some("a@x.id\nb@x.id"));
+    assert_eq!(column(1, cx).as_deref(), Some("satu\ndua"));
+    // keys do not reach the text behind it
+    cx.simulate_input("zzz");
+    cx.simulate_keystrokes("down ctrl-1");
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "// akun\na@x.id|satu\nb@x.id|dua //digunakan");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(column(0, cx), None);
+    cx.simulate_input("> ");
+    assert_eq!(text(&ws, cx), "// akun\na@x.id|satu\n> b@x.id|dua //digunakan");
+}
+
+#[gpui::test]
+fn the_carets_of_a_block_stay_on_their_lines(cx: &mut TestAppContext) {
+    let dir = temp_dir("block-step");
+    let file = write(&dir.join("a.txt"), b"satu dua\nx\n\ntiga empat");
+    let (ws, cx) = start(vec![file], cx);
+    let select = "ctrl-home right right alt-shift-down alt-shift-down alt-shift-down alt-shift-right alt-shift-right";
+    for (keys, then) in [
+        ("right", "satu| dua\nx   |\n    |\ntiga| empat"),
+        ("left", "sa|tu dua\nx |\n  |\nti|ga empat"),
+        ("left left", "s|atu dua\nx|\n |\nt|iga empat"),
+        ("right right", "satu |dua\nx    |\n     |\ntiga |empat"),
+        ("home", "|satu dua\n|x\n|\n|tiga empat"),
+        ("end", "satu dua|\nx|\n|\ntiga empat|"),
+        ("ctrl-right ctrl-right ctrl-right", "satu dua|\nx|\n|\ntiga empat|"),
+        ("end ctrl-left", "satu |dua\n|x\n|\ntiga |empat"),
+        ("end left right right", "satu dua|\nx|\n|\ntiga empat|"),
+    ] {
+        cx.simulate_keystrokes(select);
+        cx.simulate_keystrokes(keys);
+        cx.simulate_input("|");
+        assert_eq!(text(&ws, cx), then, "{keys}");
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(text(&ws, cx), "satu dua\nx\n\ntiga empat", "{keys}");
+    }
+}

@@ -1,13 +1,15 @@
 //! One open file: the editor, what the file looked like on disk, and what is searched for in it.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::input::{
     Copy, Cut, Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecoration, OverviewRulerDecorationCollection, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _,
-    Backspace, Delete, Paste, TabSize, TextDecoration, TextDecorationCollection,
+    Backspace, Delete, InputEditsEvent, LineDecoration, LineDecorationProvider, MoveEnd, MoveHome, MoveLeft, MoveRight, MoveToNextWord, MoveToPreviousWord, Paste, TabSize, TextDecoration, TextDecorationCollection,
 };
 use gpui_kit::*;
 use inal_panes::{PaneItem, TabBadge};
@@ -20,8 +22,11 @@ use crate::document::{self, Encoding, Format, Loaded, Stamp};
 use crate::find::{self, Query, Replacement, Step};
 use crate::keys;
 use crate::language;
+use crate::lines::LineFilter;
 use crate::notes::{self, Counts, Kind, Note, Status};
+use crate::pairs;
 use crate::state::SavedTab;
+use crate::table::{Table, TableEvent};
 use crate::text_tools::{self, Edit, Tool};
 
 /// More matches than this are counted but not coloured.
@@ -55,6 +60,12 @@ pub struct EditorTab {
     notes: TextDecorationCollection,
     notes_task: Option<Task<()>>,
     counts: Counts,
+    /// The selected words elsewhere, and the caret's brackets. `pointed`: what they were found for.
+    same: RangeDecorationCollection,
+    brackets: RangeDecorationCollection,
+    pointed: Option<(u64, Range<usize>, bool)>,
+    bookmarks: Bookmarks,
+    table: Option<(Entity<Table>, Subscription)>,
     _subs: Vec<Subscription>,
 }
 
@@ -123,6 +134,8 @@ impl EditorTab {
         if let Some((language, _)) = language::ALL.iter().find(|(l, _)| saved.language.as_deref() == Some(*l)) {
             self.set_language(language, cx);
         }
+        let lines = self.state.read(cx).text().lines_len();
+        *self.bookmarks.0.borrow_mut() = saved.bookmarks.iter().copied().filter(|row| *row < lines).collect();
     }
 
     pub fn language(&self) -> &'static str {
@@ -166,6 +179,10 @@ impl EditorTab {
         let caret = cx.new(|cx| Caret::new(state.clone(), window, cx));
         let marks = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         let notes = state.update(cx, |s, cx| s.create_decorations_collection(Vec::new(), cx));
+        let same = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
+        let brackets = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
+        let bookmarks = Bookmarks::default();
+        state.update(cx, |s, cx| s.create_line_decorations_collection(Rc::new(bookmarks.clone()), cx));
         let here_mark = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         let ruler = state.update(cx, |s, cx| s.create_overview_ruler_decorations_collection(Vec::new(), cx));
         let subs = vec![
@@ -177,8 +194,10 @@ impl EditorTab {
             // the caret moved: the status bar shows where it is
             cx.observe(&state, |this, _, cx| {
                 this.mark_here(cx);
+                this.point(cx);
                 cx.notify();
             }),
+            cx.subscribe(&state, |this, _, e: &InputEditsEvent, cx| this.move_bookmarks(e, cx)),
             cx.observe_global_in::<Settings>(window, |this, window, cx| {
                 let (wrap, numbers, spaces) = {
                     let s = Settings::get(cx);
@@ -214,6 +233,11 @@ impl EditorTab {
             notes,
             notes_task: None,
             counts: Counts::default(),
+            same,
+            brackets,
+            pointed: None,
+            bookmarks,
+            table: None,
             _subs: subs,
         };
         this.mark_notes(cx);
@@ -258,6 +282,8 @@ impl EditorTab {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.edits += 1;
         self.mark_notes(cx);
+        self.point(cx);
+        self.load_table(cx);
         self.refresh_dirty(cx);
         if self.search.shown && self.search.query.is_some() {
             self.run_search(None, cx);
@@ -329,6 +355,7 @@ impl EditorTab {
             format: Some(self.format),
             stamp: self.stamp,
             language: self.picked.map(Into::into),
+            bookmarks: self.bookmarks.0.borrow().iter().copied().collect(),
         }
     }
 
@@ -380,6 +407,11 @@ impl EditorTab {
             s.set_selected_range(edit.select, cx);
         });
         self.changed(cx);
+    }
+
+    /// The first text of a new tab.
+    pub fn fill(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(Edit { range: 0..0, text, select: 0..0 }, window, cx);
     }
 
     pub fn run_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
@@ -505,7 +537,7 @@ impl EditorTab {
         if let Some(at) = notes::next(&text, sign, from, kind) {
             self.place_caret(at, cx);
         }
-        self.state.read(cx).focus_handle(cx).focus(window, cx);
+        self.focus_handle(cx).focus(window, cx);
     }
 
     /// Gives every selected line this status, or takes it out when they all have it. False when the file's language has
@@ -549,6 +581,144 @@ impl EditorTab {
         true
     }
 
+    // ---- what the caret points at ----------------------------------------------------------------------------------
+
+    /// Marks the other places of the selected words, or the caret's pair of brackets.
+    fn point(&mut self, cx: &mut Context<Self>) {
+        let (selection, one, text) = {
+            let s = self.state.read(cx);
+            (s.selected_range(), s.selections().len() == 1, s.text().clone())
+        };
+        // the find window colours its own matches
+        let quiet = !one || text.len() > BIG || self.search.shown && self.search.query.is_some();
+        let now = Some((self.edits, selection.clone(), quiet));
+        if self.pointed == now {
+            return;
+        }
+        self.pointed = now;
+        let accent = Theme::get(cx).palette().accent;
+        let (mut same, mut pair) = (Vec::new(), Vec::new());
+        // (between an edit and its event the selection may be past the text's end)
+        if !quiet && selection.end <= text.len() {
+            let text = text.to_string();
+            if selection.is_empty() {
+                pair = pairs::brackets(&text, selection.start).map(Vec::from).unwrap_or_default();
+            } else {
+                same = pairs::same(&text, &selection, MARKS_MAX);
+            }
+        }
+        let mark = |r: Range<usize>, style, a| RangeDecoration::new(r).with_style(style).with_color(Hsla { a, ..accent });
+        self.same.set(same.into_iter().map(|r| mark(r, RangeDecorationStyle::Fill, 0.20)).collect(), cx);
+        self.brackets.set(pair.into_iter().map(|r| mark(r, RangeDecorationStyle::Frame, 0.9)).collect(), cx);
+    }
+
+    // ---- bookmarks -------------------------------------------------------------------------------------------------
+
+    fn move_bookmarks(&mut self, e: &InputEditsEvent, cx: &mut Context<Self>) {
+        let mut rows = self.bookmarks.0.borrow_mut();
+        if rows.is_empty() {
+            return;
+        }
+        for (edit, _) in e.edits() {
+            let (start, old, new) = (edit.start_position, edit.old_end_position.row, edit.new_end_position.row);
+            if old != new {
+                let whole = start.column == 0 && edit.start_byte == edit.old_end_byte;
+                *rows = pairs::shift(rows.iter().copied(), start.row, old, new, whole).into_iter().collect();
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_bookmark(&mut self, cx: &mut Context<Self>) {
+        let row = self.caret_row(cx);
+        {
+            let mut rows = self.bookmarks.0.borrow_mut();
+            if !rows.remove(&row) {
+                rows.insert(row);
+            }
+        }
+        self.state.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    /// False when there is none.
+    pub fn go_to_bookmark(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
+        let here = self.caret_row(cx);
+        let to = {
+            let rows = self.bookmarks.0.borrow();
+            let next = if back { rows.range(..here).next_back() } else { rows.range(here + 1..).next() };
+            next.or(if back { rows.last() } else { rows.first() }).copied()
+        };
+        let Some(row) = to else { return false };
+        self.place_caret(self.state.read(cx).text().line_start_offset(row), cx);
+        true
+    }
+
+    fn caret_row(&self, cx: &App) -> usize {
+        let s = self.state.read(cx);
+        s.text().offset_to_point(s.cursor()).row
+    }
+
+    // ---- picking lines ---------------------------------------------------------------------------------------------
+
+    pub fn edits(&self) -> u64 {
+        self.edits
+    }
+
+    /// The text and the sign of its comments, to pick lines by.
+    pub fn lines_source(&self, cx: &App) -> (Rope, Option<&'static str>) {
+        (self.state.read(cx).text().clone(), self.note_sign())
+    }
+
+    /// Takes the lines out; one undo brings them back.
+    pub fn remove_lines(&mut self, filter: &LineFilter, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        let text = self.state.read(cx).text().to_string();
+        let (left, n) = filter.without(&text, self.note_sign());
+        if n > 0 {
+            self.apply(Edit { range: 0..text.len(), text: left, select: 0..0 }, window, cx);
+        }
+        n
+    }
+
+    // ---- as a table ------------------------------------------------------------------------------------------------
+
+    pub fn is_table(&self) -> bool {
+        self.table.is_some()
+    }
+
+    pub fn toggle_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.table.take().is_none() {
+            let (text, sign) = self.lines_source(cx);
+            let row = self.caret_row(cx);
+            let table = cx.new(|cx| Table::new(text, sign, row, cx));
+            let sub = cx.subscribe_in(&table, window, |this, _, e: &TableEvent, window, cx| {
+                if let TableEvent::At(row) | TableEvent::GoTo(row) = e {
+                    let text = this.state.read(cx).text();
+                    let at = text.line_start_offset((*row).min(text.lines_len().saturating_sub(1)));
+                    this.place_caret(at, cx);
+                }
+                if !matches!(e, TableEvent::At(_)) {
+                    this.toggle_table(window, cx);
+                }
+            });
+            self.table = Some((table, sub));
+        }
+        self.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn table_column(&self, column: usize, cx: &App) -> Option<String> {
+        self.table.as_ref().map(|(t, _)| t.read(cx).column(column))
+    }
+
+    fn load_table(&mut self, cx: &mut Context<Self>) {
+        if let Some((table, _)) = &self.table {
+            let (text, sign) = self.lines_source(cx);
+            table.update(cx, |t, cx| t.load(text, sign, cx));
+        }
+    }
+
     // ---- block of columns ------------------------------------------------------------------------------------------
 
     /// Moves the block's corner with the caret; with no block yet it starts at the selection.
@@ -579,6 +749,48 @@ impl EditorTab {
             let longest = rows.clone().map(|row| block::width(&text.slice_line(row).to_string())).max().unwrap_or(0);
             block::Cell { col: longest, ..head }
         });
+    }
+
+    /// The carets of a block, or several carets, each on its own line. `false`: one caret, the editor moves it.
+    fn step_carets(&mut self, step: block::Step, cx: &mut Context<Self>) -> bool {
+        use block::Step::{Home, Left, Right};
+        let text = self.state.read(cx).text().clone();
+        let block = self.caret.read(cx).block(cx).cloned();
+        if let Some(block) = block.filter(|b| b.rows().len() > 1 && matches!(step, Left | Right | Home)) {
+            let cols = block.cols();
+            let longest = || block.rows().map(|row| block::width(&text.slice_line(row).to_string())).max().unwrap_or(0);
+            let col = match step {
+                Left if cols.is_empty() => cols.start.saturating_sub(1),
+                Left => cols.start,
+                Right if cols.is_empty() => (cols.end + 1).min(longest().max(cols.end)),
+                Right => cols.end,
+                _ => 0,
+            };
+            let (anchor, head) = (block::Cell { col, ..block.anchor }, block::Cell { col, ..block.head });
+            self.caret.update(cx, |c, cx| c.set_block(anchor, head, cx));
+            return true;
+        }
+        let all = self.state.read(cx).selections();
+        if all.len() < 2 {
+            return false;
+        }
+        let moved = all.into_iter().map(|(r, reversed)| {
+            let at = match step {
+                Left if !r.is_empty() => r.start,
+                Right if !r.is_empty() => r.end,
+                _ => {
+                    let head = if reversed { r.start } else { r.end };
+                    let row = text.offset_to_point(head).row;
+                    let start = text.line_start_offset(row);
+                    start + block::step(&text.slice_line(row).to_string(), head - start, step)
+                }
+            };
+            (at..at, false)
+        });
+        let moved = moved.collect();
+        self.state.update(cx, |s, cx| s.set_selections(moved, cx));
+        self.caret.update(cx, |c, cx| c.end_block(cx));
+        true
     }
 
     /// Writes into the block when the editor itself cannot: some line is too short. `false`: the editor should do it.
@@ -800,15 +1012,47 @@ fn word_at(text: &str, at: usize) -> Range<usize> {
 
 impl Focusable for EditorTab {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.state.read(cx).focus_handle(cx)
+        match &self.table {
+            Some((table, _)) => table.read(cx).focus_handle(cx),
+            None => self.state.read(cx).focus_handle(cx),
+        }
+    }
+}
+
+/// The marked lines. The editor asks for those on screen with every frame.
+#[derive(Clone, Default)]
+struct Bookmarks(Rc<RefCell<BTreeSet<usize>>>);
+
+impl LineDecorationProvider for Bookmarks {
+    fn line_decorations(&self, rows: Range<usize>, cx: &App) -> Vec<LineDecoration> {
+        let accent = Theme::get(cx).palette().accent;
+        let marked = self.0.borrow().range(rows).copied().collect::<Vec<_>>();
+        let mark = |row| LineDecoration::new(row).with_background(Hsla { a: 0.10, ..accent }).with_gutter_icon(IconName::StarFill.path(), accent);
+        marked.into_iter().map(mark).collect()
+    }
+
+    fn has_gutter_icons(&self) -> bool {
+        !self.0.borrow().is_empty()
     }
 }
 
 impl Render for EditorTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx);
+        if let Some((table, _)) = &self.table {
+            return div().size_full().bg(theme.terminal_background()).child(table.clone());
+        }
         let fonts = &theme.fonts;
         let p = theme.palette();
+        macro_rules! step {
+            ($step:ident) => {
+                cx.listener(|this, _, _, cx| {
+                    if this.step_carets(block::Step::$step, cx) {
+                        cx.stop_propagation();
+                    }
+                })
+            };
+        }
         let gutter = GutterStyle::default().with_gap(px(14.)).with_line_number_color(p.text_tertiary).with_active_line_number_color(p.accent);
         div()
             .capture_action(cx.listener(|this, _: &Cut, window, cx| {
@@ -833,6 +1077,12 @@ impl Render for EditorTab {
                     cx.stop_propagation();
                 }
             }))
+            .capture_action::<MoveLeft>(step!(Left))
+            .capture_action::<MoveRight>(step!(Right))
+            .capture_action::<MoveToPreviousWord>(step!(WordLeft))
+            .capture_action::<MoveToNextWord>(step!(WordRight))
+            .capture_action::<MoveHome>(step!(Home))
+            .capture_action::<MoveEnd>(step!(End))
             .capture_key_down(cx.listener(Self::block_key))
             .on_action(cx.listener(|this, _: &keys::BlockUp, _, cx| this.extend_block(-1, 0, cx)))
             .on_action(cx.listener(|this, _: &keys::BlockDown, _, cx| this.extend_block(1, 0, cx)))

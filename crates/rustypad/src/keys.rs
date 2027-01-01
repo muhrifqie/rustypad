@@ -12,7 +12,8 @@ actions!(
         NewTab, OpenFile, Save, SaveAs, SaveAll, CloseTab, NextTab, PrevTab, Quit, FindNext, FindPrev, ToggleWrap, ToggleNumbers,
         ToggleSpaces, ZoomIn, ZoomOut, ZoomReset,
         FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine, TextMenu,
-        BlockUp, BlockDown, BlockLeft, BlockRight, BlockHome, BlockEnd, MarkUsed, MarkDead, MarkActive
+        BlockUp, BlockDown, BlockLeft, BlockRight, BlockHome, BlockEnd, MarkUsed, MarkDead, MarkActive,
+        ToggleBookmark, NextBookmark, PrevBookmark, FilterLines, ToggleTable
     ]
 );
 
@@ -57,6 +58,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-1", MarkUsed, text),
         KeyBinding::new("ctrl-2", MarkDead, text),
         KeyBinding::new("ctrl-3", MarkActive, text),
+        KeyBinding::new("ctrl-1", MarkUsed, Some("Workspace > Table")),
+        KeyBinding::new("ctrl-2", MarkDead, Some("Workspace > Table")),
+        KeyBinding::new("ctrl-3", MarkActive, Some("Workspace > Table")),
+        KeyBinding::new("ctrl-f2", ToggleBookmark, text),
+        KeyBinding::new("f2", NextBookmark, text),
+        KeyBinding::new("shift-f2", PrevBookmark, text),
+        KeyBinding::new("ctrl-alt-f", FilterLines, ctx),
+        KeyBinding::new("ctrl-shift-t", ToggleTable, ctx),
         KeyBinding::new("alt-shift-up", BlockUp, text),
         KeyBinding::new("alt-shift-down", BlockDown, text),
         KeyBinding::new("alt-shift-left", BlockLeft, text),

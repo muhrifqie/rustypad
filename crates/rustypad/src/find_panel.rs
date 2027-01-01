@@ -13,6 +13,8 @@ use inal_ui::widgets::{icon_button, tooltip};
 use crate::find::{Mode, Options, Query, Replacement, Step};
 use crate::float::{self, Float, Floating, button, choice};
 use crate::folder::Filter;
+use crate::lines::LineFilter;
+use crate::notes::{Kind, Status};
 use crate::tab::EditorTab;
 
 const WIDTH: f32 = 430.;
@@ -22,10 +24,18 @@ const ROW: f32 = 27.;
 pub enum Page {
     Find,
     Replace,
+    Lines,
     Folder,
 }
 
-const PAGES: [(Page, &str); 3] = [(Page::Find, "Cari"), (Page::Replace, "Ganti"), (Page::Folder, "Cari di folder")];
+const PAGES: [(Page, &str); 4] = [(Page::Find, "Cari"), (Page::Replace, "Ganti"), (Page::Lines, "Saring"), (Page::Folder, "Di folder")];
+const KINDS: [(Option<Kind>, &str); 5] = [
+    (None, "Semua"),
+    (Some(Kind::Open), "Tanpa tanda"),
+    (Some(Kind::Marked(Status::Used)), "Digunakan"),
+    (Some(Kind::Marked(Status::Dead)), "Mati"),
+    (Some(Kind::Marked(Status::Active)), "Aktif"),
+];
 
 /// What the window asks of the workspace; the open text it searches itself.
 pub enum FindEvent {
@@ -36,6 +46,9 @@ pub enum FindEvent {
     Scan(Search),
     Replace(Search, Replacement),
     Stop,
+    /// A new tab with this text.
+    Open(String),
+    Tell(&'static str, String),
 }
 
 pub struct Search {
@@ -61,6 +74,12 @@ pub struct FindPanel {
     /// How the folder search is doing.
     folder_note: String,
     pub scanning: bool,
+    invert: bool,
+    kind: Option<Kind>,
+    /// How many lines pass, and the text's change they were counted at.
+    picked: Option<usize>,
+    counted: Option<u64>,
+    counting: Option<Task<()>>,
     float: Float,
     _tab_sub: Option<Subscription>,
     _subs: Vec<Subscription>,
@@ -102,6 +121,11 @@ impl FindPanel {
             wrong: None,
             folder_note: String::new(),
             scanning: false,
+            invert: false,
+            kind: None,
+            picked: None,
+            counted: None,
+            counting: None,
             float: Float::default(),
             _tab_sub: None,
             _subs: subs,
@@ -144,7 +168,12 @@ impl FindPanel {
         if let Some(old) = old {
             old.update(cx, |t, cx| t.hide_matches(cx));
         }
-        self._tab_sub = tab.as_ref().map(|t| cx.observe(t, |_, _, cx| cx.notify()));
+        self._tab_sub = tab.as_ref().map(|t| cx.observe(t, |this, t, cx| {
+            if this.page == Page::Lines && this.counted != Some(t.read(cx).edits()) {
+                this.count_lines(cx);
+            }
+            cx.notify();
+        }));
         self.tab = tab.as_ref().map(Entity::downgrade);
         self.search(false, cx);
     }
@@ -196,11 +225,68 @@ impl FindPanel {
         self.wrong = query.as_ref().err().cloned();
         let query = query.ok().flatten();
         // (searching a folder leaves the caret in the text where it is)
-        let go = go && self.page != Page::Folder;
+        let go = go && matches!(self.page, Page::Find | Page::Replace);
         if let Some(t) = self.tab(cx) {
             t.update(cx, |t, cx| t.set_query(query, true, go, cx));
         }
+        self.count_lines(cx);
         cx.notify();
+    }
+
+    fn line_filter(&self, cx: &App) -> LineFilter {
+        LineFilter { query: self.query(cx).ok().flatten(), invert: self.invert, kind: self.kind }
+    }
+
+    fn count_lines(&mut self, cx: &mut Context<Self>) {
+        let (filter, tab) = (self.line_filter(cx), self.tab(cx));
+        self.counted = tab.as_ref().map(|t| t.read(cx).edits());
+        let Some(tab) = tab.filter(|_| self.page == Page::Lines && self.wrong.is_none() && filter.is_set()) else {
+            (self.picked, self.counting) = (None, None);
+            return;
+        };
+        let (text, sign) = tab.read(cx).lines_source(cx);
+        self.counting = Some(cx.spawn(async move |this, cx| {
+            let n = cx.background_executor().spawn(async move { filter.pick(&text.to_string(), sign).len() }).await;
+            let _ = this.update(cx, |this, cx| {
+                (this.picked, this.counting) = (Some(n), None);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The lines that pass, one under the other.
+    fn picked_lines(&self, cx: &App) -> Option<(String, usize)> {
+        let (text, sign) = self.tab(cx)?.read(cx).lines_source(cx);
+        let text = text.to_string();
+        let lines = self.line_filter(cx).pick(&text, sign);
+        (!lines.is_empty()).then(|| (lines.join("\n"), lines.len()))
+    }
+
+    pub fn copy_lines(&mut self, cx: &mut Context<Self>) {
+        if let Some((text, n)) = self.picked_lines(cx) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.emit(FindEvent::Tell("Saring baris", format!("{n} baris disalin.")));
+        }
+    }
+
+    pub fn open_lines(&mut self, cx: &mut Context<Self>) {
+        if let Some((text, _)) = self.picked_lines(cx) {
+            cx.emit(FindEvent::Open(text));
+        }
+    }
+
+    pub fn remove_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (filter, Some(tab)) = (self.line_filter(cx), self.tab(cx)) else { return };
+        let n = tab.update(cx, |t, cx| t.remove_lines(&filter, window, cx));
+        if n > 0 {
+            cx.emit(FindEvent::Tell("Saring baris", format!("{n} baris dihapus. Ctrl+Z di teks untuk mengembalikannya.")));
+        }
+    }
+
+    #[cfg(test)]
+    pub fn set_lines(&mut self, invert: bool, kind: Option<Kind>, cx: &mut Context<Self>) {
+        (self.invert, self.kind) = (invert, kind);
+        self.count_lines(cx);
     }
 
     fn enter(&mut self, back: bool, cx: &mut Context<Self>) {
@@ -259,7 +345,7 @@ impl FindPanel {
 
     fn fields(&self) -> Vec<&Entity<InputState>> {
         match self.page {
-            Page::Find => vec![&self.find],
+            Page::Find | Page::Lines => vec![&self.find],
             Page::Replace => vec![&self.find, &self.with],
             Page::Folder => vec![&self.find, &self.with, &self.filter, &self.folder],
         }
@@ -279,6 +365,13 @@ impl FindPanel {
         }
         if self.page == Page::Folder {
             return (self.folder_note.clone(), false);
+        }
+        if self.page == Page::Lines {
+            return match self.picked {
+                None => ("Ketik kata atau pilih status.".into(), false),
+                Some(0) => ("Tidak ada baris yang cocok".into(), true),
+                Some(n) => (format!("{n} baris"), false),
+            };
         }
         let Some(tab) = self.tab(cx) else { return Default::default() };
         let tab = tab.read(cx);
@@ -364,7 +457,7 @@ impl Render for FindPanel {
             )
         });
         // a short count sits beside the tabs; what needs room (a wrong expression, a folder's result) gets a line
-        let long = self.wrong.is_some() || page == Page::Folder;
+        let long = self.wrong.is_some() || matches!(page, Page::Folder | Page::Lines);
         let count = (!long).then(|| status.clone()).unwrap_or_default();
         let note = div().flex_1().min_w_0().truncate().text_color(if bad { p.danger } else { p.text_secondary });
         let header = div().flex().flex_1().min_w_0().items_center().gap(ui(8.)).child(tabs).child(note.text_right().child(count)).child(
@@ -388,6 +481,10 @@ impl Render for FindPanel {
             .child(self.switch("o-regex", ".*", o.mode == Mode::Regex, "Regex", |o| o.mode = if o.mode == Mode::Regex { Mode::Normal } else { Mode::Regex }, cx))
             .when(o.mode == Mode::Regex, |d| {
                 d.child(self.switch("o-dot", "(?s)", o.dot_newline, "Titik juga cocok dengan baris baru", |o| o.dot_newline ^= true, cx))
+            })
+            .when(page == Page::Lines, |d| {
+                let flip = self.switch("o-invert", "≠", self.invert, "Baris yang tidak berisi kata ini", |_| (), cx);
+                d.child(flip.on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.invert ^= true)))
             });
         let with = self
             .field(&self.with, false, window, cx)
@@ -396,11 +493,21 @@ impl Render for FindPanel {
             .flex()
             .flex_col()
             .gap(ui(6.))
-            .child(line().child(find).when(page != Page::Folder, |d| {
+            .child(line().child(find).when(matches!(page, Page::Find | Page::Replace), |d| {
                 d.child(small("do-prev", IconName::ArrowUp, "Sebelumnya (Shift+Enter)").disabled(!some).on_click(cx.listener(|this, _, _, cx| this.step(Step::Prev, cx))))
                     .child(small("do-next", IconName::ArrowDown, "Berikutnya (Enter)").disabled(!some).on_click(cx.listener(|this, _, _, cx| this.step(Step::Next, cx))))
             }))
-            .when(page != Page::Find, |d| {
+            .when(page == Page::Lines, |d| {
+                let kinds = KINDS.into_iter().enumerate().map(|(i, (kind, label))| {
+                    choice(("line-kind", i), label, self.kind == kind, cx).on_click(cx.listener(move |this, _, _, cx| {
+                        this.kind = kind;
+                        this.count_lines(cx);
+                        cx.notify();
+                    }))
+                });
+                d.child(div().flex().gap(ui(2.)).children(kinds))
+            })
+            .when(matches!(page, Page::Replace | Page::Folder), |d| {
                 d.child(line().child(with).when(page == Page::Replace, |d| {
                     d.child(button("do-replace", "Ganti", false, some, cx).h(ui(ROW)).px(ui(10.)).on_click(cx.listener(|this, _, window, cx| this.replace_one(window, cx))))
                         .child(button("do-all", "Semua", true, some, cx).h(ui(ROW)).px(ui(10.)).on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))))
@@ -424,6 +531,13 @@ impl Render for FindPanel {
             }
             d.child(button("do-folder-replace", "Ganti di berkas…", false, folder_ready, cx).h(ui(ROW)).px(ui(10.)).on_click(cx.listener(|this, _, _, cx| this.replace_in_folder(cx))))
                 .child(button("do-scan", "Cari semua", true, folder_ready, cx).h(ui(ROW)).px(ui(10.)).on_click(cx.listener(|this, _, _, cx| this.scan(cx))))
+        });
+        let any = self.picked.is_some_and(|n| n > 0);
+        let act = |id: &'static str, label: &'static str, main: bool, cx: &App| button(id, label, main, any, cx).h(ui(ROW)).px(ui(10.));
+        let foot = foot.when(page == Page::Lines, |d| {
+            d.child(act("lines-remove", "Hapus", false, cx).on_click(cx.listener(|this, _, window, cx| this.remove_lines(window, cx))))
+                .child(act("lines-copy", "Salin", false, cx).on_click(cx.listener(|this, _, _, cx| this.copy_lines(cx))))
+                .child(act("lines-open", "Buka di tab baru", true, cx).on_click(cx.listener(|this, _, _, cx| this.open_lines(cx))))
         });
         let body = div()
             .flex()

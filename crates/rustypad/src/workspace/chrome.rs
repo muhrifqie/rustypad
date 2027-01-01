@@ -85,6 +85,7 @@ impl Workspace {
 
     pub(crate) fn open_popup(&mut self, kind: PopupKind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab(cx) else { return };
+        let table = tab.read(cx).is_table();
         let (format, language, editor) = {
             let t = tab.read(cx);
             (t.format(), t.language(), t.focus_handle(cx))
@@ -162,8 +163,14 @@ impl Workspace {
                     .entry("Berikutnya", Box::new(keys::FindNext), &editor)
                     .entry("Sebelumnya", Box::new(keys::FindPrev), &editor)
                     .separator()
-                    .entry("Ke baris…", Box::new(keys::GoToLine), &editor),
+                    .entry("Ke baris…", Box::new(keys::GoToLine), &editor)
+                    .entry("Saring baris…", Box::new(keys::FilterLines), &editor)
+                    .separator()
+                    .entry("Pasang / lepas penanda", Box::new(keys::ToggleBookmark), &editor)
+                    .entry("Penanda berikutnya", Box::new(keys::NextBookmark), &editor)
+                    .entry("Penanda sebelumnya", Box::new(keys::PrevBookmark), &editor),
                 PopupKind::View => m
+                    .item(menu_entry("Mode tabel", Box::new(keys::ToggleTable), &editor).checked(table))
                     .item(menu_entry("Bungkus kata", Box::new(keys::ToggleWrap), &editor).checked(settings.word_wrap))
                     .item(menu_entry("Nomor baris", Box::new(keys::ToggleNumbers), &editor).checked(settings.line_numbers))
                     .item(menu_entry("Tampilkan spasi", Box::new(keys::ToggleSpaces), &editor).checked(settings.show_spaces))
@@ -417,6 +424,7 @@ impl Workspace {
             (s.word_wrap, s.line_numbers, s.show_spaces)
         };
         let can_save = self.active_tab(cx).is_some_and(|t| t.read(cx).is_dirty() || t.read(cx).path().is_none());
+        let table = self.active_tab(cx).is_some_and(|t| t.read(cx).is_table());
         let can_save_all = self.unsaved(cx).next().is_some();
         let weak = cx.weak_entity();
         // every button runs the action its menu entry and shortcut run, on the text
@@ -458,6 +466,8 @@ impl Workspace {
             .child(button("zoom-out", IconName::ZoomOut, "Perkecil teks", Some("ctrl--"), Box::new(keys::ZoomOut)))
             .child(line())
             .child(button("mark", IconName::CircleCheck, "Tandai digunakan", Some("ctrl-1"), Box::new(keys::MarkUsed)))
+            .child(button("lines", IconName::SortDescending, "Saring baris", Some("ctrl-alt-f"), Box::new(keys::FilterLines)))
+            .child(button("table", IconName::Columns2, "Mode tabel", Some("ctrl-shift-t"), Box::new(keys::ToggleTable)).active(table))
             .child(line())
             .child(button("wrap", IconName::TextWrap, "Bungkus kata", Some("alt-z"), Box::new(keys::ToggleWrap)).active(wrap))
             .child(button("spaces", IconName::Pilcrow, "Tampilkan spasi", None, Box::new(keys::ToggleSpaces)).active(spaces))

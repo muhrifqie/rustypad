@@ -986,6 +986,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Search, window, cx| this.open_find(Page::Find, window, cx)))
             .on_action(cx.listener(|this, _: &Replace, window, cx| this.open_find(Page::Replace, window, cx)))
             .on_action(cx.listener(|this, _: &keys::FindInFolder, window, cx| this.open_find(Page::Folder, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::FilterLines, window, cx| this.open_find(Page::Lines, window, cx)))
             .on_action(cx.listener(|this, _: &keys::FindNext, window, cx| this.find_step(Step::Next, window, cx)))
             .on_action(cx.listener(|this, _: &keys::FindPrev, window, cx| this.find_step(Step::Prev, window, cx)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))

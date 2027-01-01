@@ -43,6 +43,8 @@ pub struct SavedTab {
     pub stamp: Option<Stamp>,
     /// The language that was picked by hand.
     pub language: Option<String>,
+    /// The marked lines, from 0.
+    pub bookmarks: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

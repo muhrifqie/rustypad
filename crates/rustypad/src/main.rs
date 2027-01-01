@@ -4,6 +4,7 @@
 
 mod block;
 mod caret;
+mod columns;
 mod document;
 mod find;
 mod find_panel;
@@ -15,14 +16,17 @@ mod glass;
 mod instance;
 mod keys;
 mod language;
+mod lines;
 mod menu;
 mod notes;
+mod pairs;
 mod motion;
 mod palette;
 mod results;
 mod session;
 mod state;
 mod tab;
+mod table;
 mod text_tools;
 #[cfg(test)]
 mod tests;

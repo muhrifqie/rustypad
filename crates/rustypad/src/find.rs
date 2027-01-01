@@ -98,6 +98,10 @@ impl Query {
         self.regex.find_iter(text).map(|m| m.range()).collect()
     }
 
+    pub fn matches(&self, text: &str) -> bool {
+        self.regex.is_match(text)
+    }
+
     pub fn count(&self, text: &str) -> usize {
         self.regex.find_iter(text).count()
     }

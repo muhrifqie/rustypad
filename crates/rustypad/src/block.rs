@@ -140,6 +140,31 @@ pub fn ends(s: &EditorState) -> (Cell, Cell) {
     (Cell { row: if head.row == first { last } else { first }, ..anchor }, head)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    Home,
+    End,
+}
+
+/// Where a caret at byte `at` of the line goes. It never leaves the line.
+pub fn step(line: &str, at: usize, step: Step) -> usize {
+    let word = |c: &char| c.is_alphanumeric() || *c == '_';
+    let (before, after) = line.split_at(at);
+    let len = |c: char| c.len_utf8();
+    match step {
+        Step::Left => at - before.chars().next_back().map_or(0, len),
+        Step::Right => at + after.chars().next().map_or(0, len),
+        Step::WordLeft => before.trim_end_matches(|c| !word(&c)).trim_end_matches(|c| word(&c)).len(),
+        Step::WordRight => line.len() - after.trim_start_matches(|c| !word(&c)).trim_start_matches(|c| word(&c)).len(),
+        Step::Home => 0,
+        Step::End => line.len(),
+    }
+}
+
 pub fn cell_of(text: &Rope, offset: usize) -> Cell {
     let row = text.offset_to_point(offset).row;
     let line = text.slice_line(row).to_string();
