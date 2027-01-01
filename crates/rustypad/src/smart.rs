@@ -97,18 +97,34 @@ pub fn host(url: &str) -> &str {
     place.rsplit('@').next().unwrap_or(place)
 }
 
-/// The sum of selected lines that are all amounts: "Rp1.500.000", "25000".
+/// "Rp1.500.000", "25000".
+fn amount(text: &str) -> Option<u64> {
+    let digits = text.trim_start_matches("Rp").trim_start_matches('.').trim();
+    let groups: Vec<&str> = digits.split('.').collect();
+    let grouped = groups.len() == 1 || (groups[0].len() <= 3 && groups[1..].iter().all(|g| g.len() == 3));
+    let good = grouped && groups.iter().all(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit()));
+    if good { groups.concat().parse().ok() } else { None }
+}
+
+/// The amount a line ends with: "kopi 25.000", "2 x 300 = 600". A bare number could be a year or a phone number.
+fn last_amount(line: &str) -> Option<u64> {
+    if line.contains(['|', '@']) {
+        return None;
+    }
+    let (before, last) = match line.rsplit_once('=') {
+        Some((_, last)) => ("=", last.trim()),
+        None => line.rsplit_once(char::is_whitespace)?,
+    };
+    let sure = before == "=" || last.starts_with("Rp") || last.contains('.') || before.trim_end().ends_with("Rp");
+    amount(last).filter(|_| sure)
+}
+
+/// The sum of selected lines that all are, or end with, an amount.
 pub fn sum(text: &str) -> Option<(usize, u64)> {
     let mut count = 0;
     let mut total = 0u64;
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let digits = line.trim_start_matches("Rp").trim_start_matches('.').trim();
-        let groups: Vec<&str> = digits.split('.').collect();
-        let grouped = groups.len() == 1 || (groups[0].len() <= 3 && groups[1..].iter().all(|g| g.len() == 3));
-        if !grouped || groups.iter().any(|g| g.is_empty() || !g.bytes().all(|b| b.is_ascii_digit())) {
-            return None;
-        }
-        total = total.checked_add(groups.concat().parse().ok()?)?;
+        total = total.checked_add(amount(line).or_else(|| last_amount(line))?)?;
         count += 1;
     }
     (count > 1).then_some((count, total))
@@ -145,5 +161,8 @@ mod tests {
         assert_eq!(host("https://bank.com@jahat.com/x"), "jahat.com");
         assert_eq!(sum("Rp1.500.000\n25000\n"), Some((2, 1_525_000)));
         assert_eq!(sum("1.5\n2"), None);
+        assert_eq!(sum("kopi 25.000\n- gula Rp 5000\n2 x 300 = 600"), Some((3, 30_600)));
+        assert_eq!(sum("Budi 08123456789\nAni 08123456780"), None);
+        assert_eq!(sum("a@contoh.com|12.000\nb@contoh.com|12.000"), None);
     }
 }

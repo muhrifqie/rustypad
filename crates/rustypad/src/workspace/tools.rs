@@ -13,12 +13,13 @@ use crate::palette::{Entry, Palette, PaletteEvent};
 use crate::share_popup::{Goods, ShareClosed, SharePopup};
 use crate::text_tools::Tool;
 
-pub(crate) const TOOL_KEYS: [(Tool, &str); 8] = [
+pub(crate) const TOOL_KEYS: [(Tool, &str); 9] = [
     (Tool::Duplicate, "ctrl-d"),
     (Tool::DeleteLine, "ctrl-shift-k"),
     (Tool::MoveUp, "alt-up"),
     (Tool::MoveDown, "alt-down"),
     (Tool::JoinLines, "ctrl-j"),
+    (Tool::Calculate, "f9"),
     (Tool::Upper, "ctrl-shift-u"),
     (Tool::Lower, "ctrl-u"),
     (Tool::JsonFormat, "ctrl-alt-j"),
@@ -63,6 +64,34 @@ impl Workspace {
                 this.toast("Komentar", "Jenis berkas ini tidak punya komentar per baris.", false, cx);
             }
         }))
+        .on_action(cx.listener(|this, _: &keys::ToggleCheck, window, cx| {
+            if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {
+                tab.update(cx, |t, cx| t.toggle_check(window, cx));
+            }
+        }))
+        .on_action(cx.listener(|this, _: &keys::MakePassword, window, cx| {
+            let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) else { return };
+            #[cfg(windows)]
+            {
+                use ring::rand::SecureRandom as _;
+                let random = ring::rand::SystemRandom::new();
+                let new = crate::extras::password(|bytes| random.fill(bytes).is_ok());
+                match new {
+                    Some(new) => {
+                        tab.update(cx, |t, cx| t.insert(&new, window, cx));
+                        crate::notice::say("Password acak disisipkan", crate::sound::Tone::Save, cx);
+                    }
+                    None => this.toast("Buat password", "Windows tidak memberi angka acak. Coba lagi.", true, cx),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = tab;
+                crate::notice::say("Buat password hanya ada di aplikasi Windows", crate::sound::Tone::Error, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &keys::Print, _, cx| this.print(cx)))
+        .on_action(cx.listener(|this, _: &keys::CheckUpdate, window, cx| this.step_update(window, cx)))
         .on_action(cx.listener(|this, _: &keys::ToggleBookmark, window, cx| {
             if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {
                 tab.update(cx, |t, cx| t.toggle_bookmark(cx));
@@ -118,6 +147,7 @@ impl Workspace {
             action("Bandingkan dengan…", "Berkas", "ctrl-alt-d", Box::new(keys::CompareWith)),
             action("Bagikan lewat tautan", "Berkas", "ctrl-alt-b", Box::new(keys::Share)),
             action("Akun dan sinkron", "Berkas", "ctrl-alt-u", Box::new(keys::ShowAccount)),
+            action("Cetak…", "Berkas", "ctrl-alt-k", Box::new(keys::Print)),
             action("Ambil akun berikutnya", "Alat teks", "ctrl-alt-a", Box::new(keys::TakeAccount)),
             action("Cari akun dobel", "Alat teks", "ctrl-alt-e", Box::new(keys::FindDoubles)),
             action("Tutup tab", "Berkas", "ctrl-w", Box::new(keys::CloseTab)),
@@ -159,6 +189,9 @@ impl Workspace {
             action("Teks cepat…", "Edit", "ctrl-alt-v", Box::new(keys::QuickTexts)),
             action("Simpan pilihan jadi teks cepat…", "Edit", "", Box::new(keys::KeepQuick)),
             action("Sisipkan tanggal dan jam", "Edit", "f5", Box::new(keys::InsertDate)),
+            action("Centang daftar", "Edit", "ctrl-enter", Box::new(keys::ToggleCheck)),
+            action("Buat password acak", "Edit", "ctrl-alt-g", Box::new(keys::MakePassword)),
+            action("Cek pembaruan", "Bantuan", "", Box::new(keys::CheckUpdate)),
             action("Statistik teks", "Alat teks", "ctrl-alt-i", Box::new(keys::TextStats)),
             action("Bungkus kata", "Tampilan", "alt-z", Box::new(keys::ToggleWrap)),
             action("Nomor baris", "Tampilan", "", Box::new(keys::ToggleNumbers)),

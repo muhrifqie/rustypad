@@ -4,7 +4,9 @@
 
 mod accounts;
 mod block;
+mod calc;
 mod caret;
+mod checks;
 mod columns;
 mod compare;
 mod clips;
@@ -52,6 +54,7 @@ mod state;
 mod tab;
 mod table;
 mod text_tools;
+mod update;
 #[cfg(test)]
 mod tests;
 mod workspace;
@@ -101,7 +104,7 @@ use gpui_kit::assets::AllAssets as Icons;
 // gpui-kit downloads its icons in a browser; the preview works without a network
 #[cfg(target_family = "wasm")]
 gpui_kit::assets::icon_assets!(Icons, [
-    ALargeSmall, ArrowDown, ArrowUp, ArrowUpDown, Asterisk, Ban, BookOpen, Calendar, CaseSensitive, Check,
+    ALargeSmall, Calculator, Download, ArrowDown, ArrowUp, ArrowUpDown, Asterisk, Ban, BookOpen, Calendar, CaseSensitive, Check,
     Cloud, CloudAlert, CloudCheck, CloudOff, CloudUpload, KeyRound, Laptop, LogOut, Mail, ShieldCheck, Trash, RotateCcw, MonitorSmartphone,
     ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, CircleCheck, CircleX, ClipboardPaste,
     Close, Columns2, Command, Copy, Delete, Ellipsis, ExternalLink, Eye, EyeOff, File, FilePlus, FileText,

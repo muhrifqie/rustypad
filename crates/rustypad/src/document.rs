@@ -133,6 +133,44 @@ impl Stamp {
     }
 }
 
+/// A name without an ending gets ".txt". One that starts with a dot is a name of its own, like ".gitignore".
+pub fn with_ending(path: PathBuf) -> PathBuf {
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return path };
+    let real = |e: &str| (1..=10).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()) && e.bytes().any(|b| b.is_ascii_alphabetic());
+    if name.starts_with('.') || name.rsplit_once('.').is_some_and(|(_, e)| real(e)) {
+        return path;
+    }
+    path.with_file_name(format!("{}.txt", name.trim_end_matches(['.', ' '])))
+}
+
+/// The name offered for a text that is saved for the first time.
+pub fn name_for(title: &str) -> String {
+    let safe = title.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "-");
+    with_ending(PathBuf::from(safe)).to_string_lossy().into_owned()
+}
+
+/// What a text without a name is about: its first line. Never one that could hold an account.
+pub fn subject(text: &str) -> Option<String> {
+    const LONGEST: usize = 40;
+    let line = text.lines().take(20).map(|l| l.trim_start_matches(['#', '-', '*', '>', ' ', '\t']).trim()).find(|l| !l.is_empty())?;
+    if line.contains(['@', '|', ':', '\t', '=']) || !line.contains(char::is_alphabetic) {
+        return None;
+    }
+    let mut out = String::new();
+    for word in line.split_whitespace() {
+        if !out.is_empty() && out.chars().count() + word.chars().count() >= LONGEST {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    // (its dots are not the start of an ending)
+    let out: String = out.chars().take(LONGEST).map(|c| if c == '.' { ' ' } else { c }).collect();
+    Some(out.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 pub fn same_path(a: &Path, b: &Path) -> bool {
     if cfg!(windows) { a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase() } else { a == b }
 }
@@ -290,6 +328,24 @@ fn replace(target: &Path, tmp: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_get_an_ending() {
+        for (given, wanted) in [("catatan", "catatan.txt"), ("catatan.", "catatan.txt"), ("Rilis.md", "Rilis.md"), ("v1.2", "v1.2.txt"), (".gitignore", ".gitignore"), ("a. b c", "a. b c.txt")] {
+            assert_eq!(with_ending(Path::new("D:/x").join(given)), Path::new("D:/x").join(wanted), "{given}");
+        }
+        assert_eq!(name_for("rapat 10/2"), "rapat 10-2.txt");
+    }
+
+    #[test]
+    fn a_first_line_names_the_text() {
+        assert_eq!(subject("\n# Rencana rilis\nisi").as_deref(), Some("Rencana rilis"));
+        assert_eq!(subject("satu@contoh.com|abc"), None);
+        assert_eq!(subject("Password: abc"), None);
+        assert_eq!(subject("12345"), None);
+        assert_eq!(subject(""), None);
+        assert!(subject(&"kata ".repeat(40)).unwrap().len() <= 40);
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rustypad-test-{}-{name}", std::process::id()));

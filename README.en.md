@@ -25,11 +25,15 @@ The interface is in Indonesian.
 
 The installer is not code-signed, so Windows SmartScreen may warn about it. Choose **More info**, then **Run anyway**, or [build it yourself](#build).
 
+Since 0.4.0, new versions are announced in the status bar and installed with one click. For this the app asks GitHub at start and every 12 hours; it can be turned off in Pengaturan > Bantuan.
+
 ## Highlights
 
 - **Notes survive.** Unsaved tabs are still there after closing the app or restarting the PC. There is version history too.
 - **End-to-end encrypted sync.** Sign up with an email and password to have the same notes, snippets and settings on every PC. The server only holds encrypted text.
 - **Table mode.** Text separated by `|`, tab, `;`, `,` or `:` shows as a table with copyable columns.
+- **Sums in the text.** Write `coffee 2 x 15.000` and press F9 to get `= 30.000` behind it. Numbers are Indonesian: dots for thousands, a comma for decimals.
+- **Checklists, printing and random passwords.**
 - **Covered passwords.** Ctrl+Alt+X hides passwords on screen, for example while sharing it. They can still be copied.
 - **Live Markdown preview** beside the text.
 - **Find, replace and filter** with regex, in one file or a whole folder.
@@ -63,6 +67,10 @@ Press F1 in the app for a visual guide.
 | Ctrl+F / Ctrl+H | Find / Replace |
 | F3 / Shift+F3 | Next / previous match |
 | Alt+Z | Word wrap |
+| F9 | Calculate |
+| Ctrl+Enter | Tick a list item |
+| Ctrl+Alt+G | Random password |
+| Ctrl+Alt+K | Print |
 | Ctrl+Shift+V / Ctrl+Alt+V | Clipboard history / Snippets |
 | F5 | Insert date and time |
 | Ctrl+Shift+M / Ctrl+Alt+M | Markdown preview / Minimap |

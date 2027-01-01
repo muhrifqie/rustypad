@@ -23,6 +23,8 @@ Editor teks ringan untuk Windows, pengganti Notepad. Ditulis dengan Rust dan dig
 
 Installer belum ditandatangani secara digital, jadi Windows SmartScreen bisa menampilkan peringatan. Pilih **More info**, lalu **Run anyway**. Kalau ragu, [build sendiri](#build-dari-kode) dari kode ini.
 
+Sejak 0.4.0, versi baru diberitahukan di bar bawah dan dipasang dengan satu klik. Untuk itu aplikasi bertanya ke GitHub saat dibuka dan tiap 12 jam; bisa dimatikan di Pengaturan > Bantuan.
+
 Menghapusnya lewat Setelan Windows > Aplikasi. Catatan di `%APPDATA%\rustypad` tidak ikut terhapus.
 
 ## Fitur unggulan
@@ -42,6 +44,10 @@ Daftar dengan email dan password, lalu masuk dengan akun yang sama di PC lain. C
 Teks berpemisah `|`, tab, `;`, `,`, atau `:` tampil sebagai tabel. Salin satu kolom dengan sekali klik, atau saring menurut status.
 
 ![Mode tabel](docs/gambar/tabel.png)
+
+### Hitung di dalam teks
+
+Tulis `kopi 2 x 15.000` lalu tekan F9, hasilnya ditulis di belakangnya: `= 30.000`. Persen juga bisa: `Rp1.500.000 - 10%`. Pilih beberapa baris berakhiran angka untuk melihat jumlahnya.
 
 ### Mode sensor
 
@@ -74,9 +80,9 @@ Regex, huruf besar/kecil, kata utuh, pencarian di seluruh folder, dan penyaring 
 
 | Bagian | Isi |
 |---|---|
-| Berkas | UTF-8, UTF-16, Windows-1252; LF, CRLF, CR dipertahankan; simpan otomatis; muat ulang saat berkas diubah program lain |
+| Berkas | UTF-8, UTF-16, Windows-1252; LF, CRLF, CR dipertahankan; nama tanpa akhiran jadi `.txt`; simpan otomatis; cetak; muat ulang saat berkas diubah program lain |
 | Tab | Sematkan, warnai, kunci, ganti nama, gandakan, geser, belah dua |
-| Edit | Multi-kursor, blok kolom, pindah dan gandakan baris, rapikan JSON, komentar |
+| Edit | Multi-kursor, blok kolom, pindah dan gandakan baris, rapikan JSON, komentar, daftar centang, pembuat password acak |
 | Kode | Pewarnaan 18 bahasa, pasangan kurung, peta dokumen |
 | Daftar | Status per baris, cari yang dobel, bandingkan dua tab, ambil semua email, tautan, atau nomor HP |
 | Cepat | Semua perintah (Ctrl+Shift+P), lompat ke berkas, riwayat salin, teks cepat dengan `{tanggal}` dan `{jam}` |
@@ -107,6 +113,10 @@ Tekan F1 di aplikasi untuk panduan bergambar.
 | Ctrl+F / Ctrl+H | Cari / Ganti |
 | F3 / Shift+F3 | Hasil berikutnya / sebelumnya |
 | Alt+Z | Bungkus baris |
+| F9 | Hitung |
+| Ctrl+Enter | Centang daftar |
+| Ctrl+Alt+G | Buat password acak |
+| Ctrl+Alt+K | Cetak |
 | Ctrl+Shift+V / Ctrl+Alt+V | Riwayat salin / Teks cepat |
 | F5 | Sisipkan tanggal dan jam |
 | Ctrl+Shift+M / Ctrl+Alt+M | Pratinjau Markdown / Peta dokumen |

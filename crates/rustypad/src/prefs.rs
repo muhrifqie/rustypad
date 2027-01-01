@@ -17,6 +17,7 @@ use inal_ui::widgets::{icon_button, kbd_hint};
 use inal_ui::{Settings, TEXT, Theme, ui};
 
 use crate::workspace::{BACKDROPS, THEMES, UI_SCALES};
+use crate::update::Update;
 use crate::{float, keys};
 
 const PAGE: f32 = 780.;
@@ -584,12 +585,23 @@ impl Prefs {
     }
 
     fn help_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = *Theme::get(cx).palette();
         let with = |keys: &'static str, button: AnyElement| div().flex().items_center().gap(ui(10.)).child(kbd_hint(keys).flex_none()).child(button).into_any_element();
         vec![
             self.row("Pintasan keyboard", "Panduan bergambar semua tombol", false, cx, |this, cx| with("f1", this.act("prefs-guide", "Buka panduan", Box::new(keys::ShowGuide), cx))),
             self.row("Semua perintah", "Cari perintah dengan mengetik", false, cx, |this, cx| with("ctrl-shift-p", this.act("prefs-palette", "Cari perintah", Box::new(keys::CommandPalette), cx))),
-            self.row("Versi", "", false, cx, |_, _| div().text_color(p.text_secondary).child(concat!("RustyPad ", env!("CARGO_PKG_VERSION"))).into_any_element()),
+            self.row("Versi", concat!("RustyPad ", env!("CARGO_PKG_VERSION")), false, cx, |this, cx| {
+                let label = match cx.try_global::<Update>() {
+                    None | Some(Update::None) => "Cek pembaruan",
+                    Some(Update::Ready(_)) => "Pasang versi baru",
+                    Some(Update::Fetching(_)) => "Mengunduh…",
+                    Some(Update::Installed(_)) => "Buka ulang",
+                };
+                this.act("prefs-update", label, Box::new(keys::CheckUpdate), cx)
+            }),
+            self.row("Cek pembaruan otomatis", "Saat dibuka dan tiap 12 jam. Hanya memberi tahu, tidak memasang sendiri", false, cx, |this, cx| {
+                let on = Settings::get(cx).check_updates;
+                this.switch("check-updates", on, |s| s.check_updates ^= true, cx)
+            }),
         ]
     }
 

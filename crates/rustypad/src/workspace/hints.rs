@@ -87,7 +87,15 @@ impl Workspace {
             if let Some(url) = smart::link(&line, state.cursor().saturating_sub(start)) {
                 all.push(Hint { glyph: IconName::ExternalLink, label: format!("Buka {}", smart::host(url)), act: Act::Link(url.into()) });
             }
-            for (what, text) in smart::cells(&line, found, tab.note_sign()) {
+            let line = line.trim_end_matches(['\r', '\n']);
+            if selection.is_empty()
+                && !tab.is_locked()
+                && let Some(found) = crate::calc::find(line)
+                && crate::calc::solve(line).is_some_and(|new| new != line)
+            {
+                all.push(Hint { glyph: IconName::Calculator, label: format!("Hitung: {}", found.result), act: Act::Tool(Tool::Calculate) });
+            }
+            for (what, text) in smart::cells(line, found, tab.note_sign()) {
                 all.push(Hint { glyph: IconName::Copy, label: format!("Salin {what}"), act: Act::Copy { what, text } });
             }
         }

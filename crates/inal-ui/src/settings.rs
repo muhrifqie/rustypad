@@ -65,6 +65,8 @@ pub struct Settings {
     pub auto_save: bool,
     /// A file another program changed is read again, when nothing unsaved is in the way.
     pub auto_reload: bool,
+    /// GitHub is asked for a newer version now and then.
+    pub check_updates: bool,
     /// The interface's size: 1 is normal, 0 follows `font_size`.
     pub ui_scale: f32,
 }
@@ -105,6 +107,7 @@ impl Default for Settings {
             minimap: false,
             auto_save: false,
             auto_reload: true,
+            check_updates: true,
             ui_scale: 1.0,
         }
     }

@@ -7,6 +7,7 @@ mod hints;
 mod search;
 mod sync;
 mod tools;
+mod update;
 mod versions;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -123,6 +124,8 @@ pub struct Workspace {
     account: Option<(Entity<crate::account_popup::AccountPopup>, Subscription)>,
     sync: sync::Sync,
     hints: hints::Hints,
+    /// Takes the printed page away again.
+    printed: Option<Task<()>>,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
     sidebar: Option<Entity<crate::sidebar::Sidebar>>,
     previews: Vec<Entity<crate::preview::Preview>>,
@@ -209,6 +212,7 @@ impl Workspace {
             account: None,
             sync: Default::default(),
             hints: Default::default(),
+            printed: None,
             compares: Vec::new(),
             sidebar: None,
             previews: Vec::new(),
@@ -230,6 +234,7 @@ impl Workspace {
             this.open_sidebar(window, cx);
         }
         this.watch_files(window, cx);
+        this.start_updates(window, cx);
         this.start_sync(window, cx);
         this
     }
@@ -708,13 +713,28 @@ impl Workspace {
             let t = tab.read(cx);
             match t.path() {
                 Some(p) => (p.parent().map(Path::to_path_buf).unwrap_or_default(), file_name(p)),
-                None => (documents_dir(), format!("{}.txt", t.title().replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "-"))),
+                None => {
+                    let named = (t.title() != t.own_title()).then(|| t.title().to_string());
+                    let title = named.or_else(|| document::subject(&t.state.read(cx).text().to_string())).unwrap_or_else(|| t.title().into());
+                    (documents_dir(), document::name_for(&title))
+                }
             }
         };
+        self.ask_place(tab, dir, name, after, window, cx);
+    }
+
+    fn ask_place(&mut self, tab: Entity<EditorTab>, dir: PathBuf, name: String, after: After, window: &mut Window, cx: &mut Context<Self>) {
         let asked = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
-            let _ = this.update_in(cx, |this, window, cx| this.write(tab, path, after, window, cx));
+            // (a file without an ending that is already there was chosen on purpose)
+            let whole = if path.exists() { path.clone() } else { document::with_ending(path.clone()) };
+            let taken = whole != path && whole.exists();
+            let _ = this.update_in(cx, |this, window, cx| match whole.parent().map(Path::to_path_buf) {
+                // Windows asked about the name as it was typed: with the whole name it asks before anything is replaced
+                Some(dir) if taken => this.ask_place(tab, dir, file_name(&whole), after, window, cx),
+                _ => this.write(tab, whole, after, window, cx),
+            });
         })
         .detach();
     }

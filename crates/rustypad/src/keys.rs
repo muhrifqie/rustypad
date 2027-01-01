@@ -16,7 +16,8 @@ actions!(
         ToggleBookmark, NextBookmark, PrevBookmark, FilterLines, ToggleTable, SplitRight, SplitDown, ToggleSplit, JoinPanes, NextPane, ShowGuide, ShowPrefs,
         ShowHistory, CompareWith, FindDoubles, Share, TakeAccount,
         QuickJump, ClipHistory, QuickTexts, KeepQuick, ToggleSidebar, ToggleFocus, ToggleOnTop, TogglePreview, ToggleVeil, ToggleLock,
-        ToggleMinimap, InsertDate, TextStats, DuplicateTab, ShowAccount
+        ToggleMinimap, InsertDate, TextStats, DuplicateTab, ShowAccount,
+        ToggleCheck, MakePassword, Print, CheckUpdate
     ]
 );
 
@@ -76,7 +77,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-alt-t", ToggleOnTop, ctx),
         KeyBinding::new("ctrl-alt-i", TextStats, ctx),
         KeyBinding::new("f11", ToggleFocus, ctx),
+        KeyBinding::new("ctrl-alt-k", Print, ctx),
         KeyBinding::new("f5", InsertDate, text),
+        KeyBinding::new("ctrl-enter", ToggleCheck, text),
+        KeyBinding::new("ctrl-alt-g", MakePassword, text),
         KeyBinding::new("ctrl-g", GoToLine, text),
         KeyBinding::new("alt-j", SelectNext, text),
         KeyBinding::new("ctrl-1", MarkUsed, text),

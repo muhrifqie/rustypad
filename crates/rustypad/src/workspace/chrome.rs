@@ -24,6 +24,7 @@ use crate::notes::{Kind, Status};
 use crate::extras::Extract;
 use crate::tab::{COLORS, status_color, tab_color, veiled};
 use crate::text_tools::Tool;
+use crate::update::Update;
 
 const TITLE_LEFT_PAD: f32 = 12.;
 const CAPTION_BUTTONS_W: f32 = 3. * 34.;
@@ -150,6 +151,7 @@ impl Workspace {
                     .entry("Simpan sebagai…", Box::new(keys::SaveAs), &editor)
                     .entry("Simpan semua", Box::new(keys::SaveAll), &editor)
                     .entry("Bagikan lewat tautan…", Box::new(keys::Share), &editor)
+                    .entry("Cetak…", Box::new(keys::Print), &editor)
                     .separator()
                     .entry("Riwayat versi…", Box::new(keys::ShowHistory), &editor)
                     .entry("Bandingkan dengan…", Box::new(keys::CompareWith), &editor)
@@ -172,6 +174,8 @@ impl Workspace {
                     .entry("Teks cepat…", Box::new(keys::QuickTexts), &editor)
                     .entry("Simpan pilihan jadi teks cepat…", Box::new(keys::KeepQuick), &editor)
                     .entry("Sisipkan tanggal dan jam", Box::new(keys::InsertDate), &editor)
+                    .entry("Buat password acak", Box::new(keys::MakePassword), &editor)
+                    .entry("Centang daftar", Box::new(keys::ToggleCheck), &editor)
                     .separator()
                     .item(menu_entry("Kunci tab", Box::new(keys::ToggleLock), &editor).checked(locked))
                     .entry("Pilih semua", Box::new(SelectAll), &editor)
@@ -767,6 +771,16 @@ impl Workspace {
             };
             button("status-sync").gap(ui(6.)).child(icon(glyph, ui(14.), color)).child(hub.says()).on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ShowAccount), cx))
         });
+        let update = cx.try_global::<Update>().and_then(|u| {
+            let (glyph, label) = match u {
+                Update::None => return None,
+                Update::Ready(new) => (IconName::Download, format!("Versi {} tersedia", new.version)),
+                Update::Fetching(new) => (IconName::Download, format!("Mengunduh {} ({} MB)", new.version, new.size >> 20)),
+                Update::Installed(version) => (IconName::RotateCcw, format!("Buka ulang untuk {version}")),
+            };
+            let click = |_: &ClickEvent, window: &mut Window, cx: &mut App| window.dispatch_action(Box::new(keys::CheckUpdate), cx);
+            Some(button("status-update").gap(ui(6.)).text_color(p.accent).child(icon(glyph, ui(13.), p.accent)).child(label).on_click(click))
+        });
         bar.child(dropping("status-language", PopupKind::StatusLanguage, kind, cx))
             .when(veiled(cx), |d| {
                 d.child(line()).child(button("status-veil").text_color(p.accent).child("Sensor aktif").on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ToggleVeil), cx)))
@@ -784,6 +798,7 @@ impl Workspace {
             .when_some(selected, |d, s| d.child(cell().text_color(p.accent).child(s)).child(line()))
             .child(cell().child(place))
             .child(line())
+            .when_some(update, |d, c| d.child(c).child(line()))
             .when_some(cloud, |d, c| d.child(c).child(line()))
             .child(dropping("status-eol", PopupKind::StatusEol, eol.into(), cx))
             .child(line())

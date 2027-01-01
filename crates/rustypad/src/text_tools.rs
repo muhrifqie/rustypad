@@ -29,6 +29,7 @@ tools! {
     MoveUp "Pindahkan baris ke atas",
     MoveDown "Pindahkan baris ke bawah",
     JoinLines "Gabungkan baris",
+    Calculate "Hitung",
     SortAsc "Urutkan baris A-Z",
     SortDesc "Urutkan baris Z-A",
     RemoveDuplicates "Hapus baris ganda",
@@ -68,6 +69,7 @@ pub fn run(tool: Tool, text: &str, selection: Range<usize>) -> Result<Option<Edi
         Tool::MoveUp => move_up(text, selection),
         Tool::MoveDown => move_down(text, selection),
         Tool::JoinLines => join_lines(text, selection),
+        Tool::Calculate => calculate(text, selection)?,
         Tool::SortAsc => each_lines(text, selection, |lines| lines.sort_by(|a, b| natural_cmp(a, b))),
         Tool::SortDesc => each_lines(text, selection, |lines| lines.sort_by(|a, b| natural_cmp(b, a))),
         Tool::RemoveDuplicates => each_lines(text, selection, |lines| {
@@ -149,6 +151,25 @@ pub fn toggle_comment(text: &str, selection: Range<usize>, prefix: &str) -> Opti
         }
     }
     replace_indented(text, range, new, selection)
+}
+
+/// Ticks or clears the boxes of the lines; they get one first.
+pub fn toggle_check(text: &str, selection: Range<usize>) -> Option<Edit> {
+    let range = lines_at(text, &selection);
+    let new = crate::checks::toggle(&text[range.clone()]);
+    replace_indented(text, range, new, selection)
+}
+
+fn calculate(text: &str, selection: Range<usize>) -> Result<Option<Edit>, String> {
+    let range = lines_at(text, &selection);
+    let lines: Vec<(&str, Option<String>)> = text[range.clone()].split('\n').map(|l| (l, crate::calc::solve(l))).collect();
+    if lines.iter().all(|(_, solved)| solved.is_none()) {
+        return Err("Tidak ada hitungan di baris ini. Contoh: kopi 2 x 15.000".into());
+    }
+    let new = lines.into_iter().map(|(line, solved)| solved.unwrap_or_else(|| line.to_owned())).collect::<Vec<_>>().join("\n");
+    let end = range.start + new.len();
+    let select = if selection.is_empty() { end..end } else { range.start..end };
+    Ok(replace(text, range, new, select))
 }
 
 // ---- Ranges and edits ----

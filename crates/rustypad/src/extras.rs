@@ -195,6 +195,36 @@ pub fn secrets(text: &str, most: usize) -> Vec<Range<usize>> {
     found
 }
 
+#[cfg(any(windows, test))]
+/// A random password of 16 characters. Left out: letters and digits that look alike, and the signs that part columns.
+pub fn password(mut fill: impl FnMut(&mut [u8]) -> bool) -> Option<String> {
+    const FROM: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    // (the bytes over the last full round would favour the first letters)
+    let fair = 256 - 256 % FROM.len();
+    for _ in 0..200 {
+        let mut bytes = [0u8; 64];
+        if !fill(&mut bytes) {
+            return None;
+        }
+        let new: String = bytes.iter().filter(|b| (**b as usize) < fair).take(16).map(|b| FROM[*b as usize % FROM.len()] as char).collect();
+        let has = |kind: fn(&char) -> bool| new.chars().any(|c| kind(&c));
+        if new.len() == 16 && has(char::is_ascii_digit) && has(char::is_ascii_lowercase) && has(char::is_ascii_uppercase) {
+            return Some(new);
+        }
+    }
+    None
+}
+
+/// The text as a page that opens the browser's print window.
+pub fn page(title: &str, text: &str) -> String {
+    let safe = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        "<!doctype html><html lang=\"id\"><meta charset=\"utf-8\"><title>{}</title><style>@page{{margin:16mm}}body{{margin:0;color:#000;background:#fff}}pre{{margin:0;font:10.5pt/1.5 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}}</style><pre>\n{}</pre><script>onload=()=>print()</script></html>",
+        safe(title),
+        safe(text)
+    )
+}
+
 /// The text with its secrets as dots.
 pub fn cover(text: &str) -> String {
     let mut out = text.to_string();
@@ -207,6 +237,22 @@ pub fn cover(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passwords_and_pages() {
+        let mut n = 7u8;
+        let new = super::password(|b| {
+            b.iter_mut().for_each(|b| {
+                n = n.wrapping_mul(73).wrapping_add(41);
+                *b = n;
+            });
+            true
+        })
+        .unwrap();
+        assert!(new.len() == 16 && !new.contains(['0', 'O', 'l', 'I', '1', '|', ':']), "{new}");
+        assert_eq!(super::password(|_| false), None);
+        assert!(super::page("a", "<script>&").contains("&lt;script&gt;&amp;"));
+    }
 
     #[test]
     fn lists_hold_each_thing_once() {

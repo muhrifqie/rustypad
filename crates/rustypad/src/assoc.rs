@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR};
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegSetKeyValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW};
 use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_PROGID, AssocQueryStringW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use windows::core::{HSTRING, PWSTR, w};
 
@@ -87,6 +87,14 @@ pub fn set(key: &str, name: &str, value: &str) -> io::Result<()> {
     // SAFETY: the data is a zero-ended string and its length is given in bytes
     let done = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_SZ.0, Some(wide.as_ptr().cast()), (wide.len() * 2) as u32) };
     done.ok().map_err(io::Error::from)
+}
+
+pub fn get(key: &str, name: &str) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut len = size_of_val(&buf) as u32;
+    // SAFETY: `len` is the buffer's length in bytes
+    let done = unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) };
+    done.is_ok().then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
 }
 
 fn forget(key: &str, name: &str) -> io::Result<()> {

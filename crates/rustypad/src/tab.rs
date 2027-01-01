@@ -846,6 +846,32 @@ impl EditorTab {
         true
     }
 
+    pub fn toggle_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, selection) = self.text_and_selection(cx);
+        if let Some(edit) = text_tools::toggle_check(&text, selection) {
+            self.apply(edit, window, cx);
+        }
+    }
+
+    /// Enter in a list: the next line starts like this one.
+    fn continue_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !matches!(self.language(), "text" | "markdown") {
+            return false;
+        }
+        let s = self.state.read(cx);
+        if !s.selected_range().is_empty() || s.selections().len() > 1 {
+            return false;
+        }
+        let (text, caret) = (s.text(), s.cursor());
+        let row = text.offset_to_point(caret).row;
+        let start = text.line_start_offset(row);
+        let line = text.slice_line(row).to_string();
+        let Some(edit) = crate::checks::next_line(line.trim_end_matches(['\r', '\n']), caret - start) else { return false };
+        let moved = |r: Range<usize>| start + r.start..start + r.end;
+        self.apply(Edit { range: moved(edit.range), text: edit.text, select: moved(edit.select) }, window, cx);
+        true
+    }
+
     fn text_and_selection(&self, cx: &App) -> (String, Range<usize>) {
         let s = self.state.read(cx);
         (s.text().to_string(), s.selected_range())
@@ -1570,6 +1596,11 @@ impl Render for EditorTab {
                 let new = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                 notice::clipboard("Ditempel", Tone::Paste, cx);
                 if this.write_block(&new.replace("\r\n", "\n"), window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, e: &input::Enter, window, cx| {
+                if !e.secondary && !e.shift && !this.refuses(cx) && this.continue_list(window, cx) {
                     cx.stop_propagation();
                 }
             }))

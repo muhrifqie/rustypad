@@ -36,6 +36,11 @@ pub fn run() -> bool {
     true
 }
 
+/// Where RustyPad is installed.
+pub fn place() -> Option<PathBuf> {
+    assoc::get(UNINSTALL, "InstallLocation").filter(|p| !p.is_empty()).map(PathBuf::from)
+}
+
 fn ask_install() -> io::Result<()> {
     let text = concat!("Pasang RustyPad ", env!("CARGO_PKG_VERSION"), " di komputer ini?\n\nTidak perlu hak administrator. Bisa dihapus lewat Setelan Windows > Aplikasi.");
     if !say(text, MB_YESNO | MB_ICONQUESTION) {
