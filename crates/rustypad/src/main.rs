@@ -30,6 +30,7 @@ mod guide;
 mod notice;
 mod palette;
 mod prefs;
+mod rename;
 mod results;
 mod scroll;
 mod session;

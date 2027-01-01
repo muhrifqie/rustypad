@@ -49,6 +49,8 @@ pub struct SavedTab {
     /// Added to the text's size on its side of a split window.
     pub zoom: f32,
     pub pinned: bool,
+    /// The name the user gave the tab.
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

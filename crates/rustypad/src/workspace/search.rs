@@ -14,7 +14,9 @@ use crate::find::{Query, Replacement, Step};
 use crate::find_panel::{FindEvent, FindPanel, Page, Search};
 use crate::folder::{self, Event, Job};
 use crate::font_panel::{FontClosed, FontPanel};
+use crate::rename::{Rename, RenameClosed};
 use crate::results::{Results, ResultsEvent, Target};
+use crate::tab::EditorTab;
 
 /// Replacing in many files, once the user agrees.
 pub(crate) struct FolderReplace {
@@ -61,6 +63,20 @@ impl Workspace {
         let panel = cx.new(|cx| FontPanel::new(window, cx));
         let sub = cx.subscribe_in(&panel, window, |this, _, _: &FontClosed, window, cx| this.close_fonts(window, cx));
         self.fonts = Some((panel, sub));
+        cx.notify();
+    }
+
+    pub(crate) fn open_rename(&mut self, tab: Entity<EditorTab>, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = cx.new(|cx| Rename::new(tab, window, cx));
+        let sub = cx.subscribe_in(&panel, window, |this, _, _: &RenameClosed, window, cx| {
+            this.rename = None;
+            this.focus_editor(window, cx);
+            // the bar draws the new name, and the session keeps it
+            this.panes.update(cx, |_, cx| cx.notify());
+            this.remember_soon(cx);
+            cx.notify();
+        });
+        self.rename = Some((panel, sub));
         cx.notify();
     }
 

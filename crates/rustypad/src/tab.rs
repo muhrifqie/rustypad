@@ -81,6 +81,8 @@ pub struct EditorTab {
     bookmarks: Bookmarks,
     /// Kept at the left end of the tab bar.
     pub pinned: bool,
+    /// Shown in place of the file's name.
+    name: Option<SharedString>,
     table: Option<(Entity<Table>, Subscription)>,
     _subs: Vec<Subscription>,
 }
@@ -155,6 +157,7 @@ impl EditorTab {
     pub fn restore(&mut self, saved: &SavedTab, cx: &mut Context<Self>) {
         self.place_caret(saved.caret, cx);
         self.pinned = saved.pinned;
+        self.name = saved.name.clone().map(Into::into);
         if let Some((language, _)) = language::ALL.iter().find(|(l, _)| saved.language.as_deref() == Some(*l)) {
             self.set_language(language, cx);
         }
@@ -269,6 +272,7 @@ impl EditorTab {
             pointed: None,
             bookmarks,
             pinned: false,
+            name: None,
             table: None,
             _subs: subs,
         };
@@ -281,6 +285,16 @@ impl EditorTab {
     }
 
     pub fn title(&self) -> SharedString {
+        self.name.clone().unwrap_or_else(|| self.own_title())
+    }
+
+    /// Gives the tab a name of its own; its file's name, or an empty one, takes that back.
+    pub fn rename(&mut self, name: String, cx: &mut Context<Self>) {
+        self.name = Some(name.into()).filter(|n: &SharedString| !n.is_empty() && *n != self.own_title());
+        cx.notify();
+    }
+
+    pub fn own_title(&self) -> SharedString {
         match &self.path {
             Some(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()).into(),
             None => format!("Tanpa judul {}", self.number).into(),
@@ -309,7 +323,7 @@ impl EditorTab {
 
     /// A new tab nobody has used: opening a file takes its place.
     pub fn is_untouched(&self, cx: &App) -> bool {
-        self.path.is_none() && self.state.read(cx).text().len() == 0 && self.twin(cx).is_none() && !self.pinned
+        self.path.is_none() && self.state.read(cx).text().len() == 0 && self.twin(cx).is_none() && !self.pinned && self.name.is_none()
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -522,6 +536,10 @@ impl EditorTab {
             let note = this.update(cx, |this, cx| {
                 let was = this.format.encoding;
                 let old = this.language();
+                // (saved as another file: that one's name says more)
+                if this.path.as_ref() != Some(&path) {
+                    this.name = None;
+                }
                 this.path = Some(path);
                 let new = this.language();
                 if new != old {
@@ -566,6 +584,7 @@ impl EditorTab {
             bookmarks: self.bookmarks.0.borrow().iter().copied().collect(),
             zoom: self.zoom,
             pinned: self.pinned,
+            name: self.name.as_ref().map(ToString::to_string),
         }
     }
 

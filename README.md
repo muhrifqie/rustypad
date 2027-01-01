@@ -22,7 +22,7 @@ Editor teks ringan untuk Windows, dengan tampilan keluarga [RustyFiles](https://
 | Ctrl+S / Ctrl+Shift+S | Simpan / Simpan sebagai |
 | Ctrl+W | Tutup tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Pindah tab |
-| Ctrl+Shift+T | Buka lagi tab yang ditutup |
+| Ctrl+Shift+W | Buka lagi tab yang ditutup |
 | Ctrl+Alt+P | Sematkan atau lepas tab |
 | Ctrl+F / Ctrl+H | Cari / Ganti |
 | F3 / Shift+F3 | Hasil berikutnya / sebelumnya |

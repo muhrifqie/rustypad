@@ -267,9 +267,17 @@ impl Workspace {
                     });
                     let more = tabs.iter().filter(|t| t.0 == pane).count() > 1;
                     let m = {
-                        let weak = weak.clone();
+                        let (weak, rename) = (weak.clone(), weak.clone());
                         m.item(PopupMenuItem::new(if pinned { "Lepas sematan" } else { "Sematkan tab" }).on_click(move |_, _, cx| {
                             weak.update(cx, |this, cx| this.toggle_pin(pane, item, cx)).ok();
+                        }))
+                        .item(PopupMenuItem::new("Ganti nama tab…").on_click(move |_, window, cx| {
+                            rename.update(cx, |this, cx| {
+                                if let Some(tab) = this.tab_at(pane, item, cx) {
+                                    this.open_rename(tab, window, cx);
+                                }
+                            })
+                            .ok();
                         }))
                         .separator()
                     };
@@ -508,7 +516,7 @@ impl Workspace {
             .child(line())
             .child(button("mark", IconName::CircleCheck, "Tandai digunakan", Some("ctrl-1"), Box::new(keys::MarkUsed)))
             .child(button("lines", IconName::Funnel, "Saring baris", Some("ctrl-alt-f"), Box::new(keys::FilterLines)))
-            .child(button("table", IconName::Table2, "Mode tabel", Some("ctrl-alt-t"), Box::new(keys::ToggleTable)).active(table))
+            .child(button("table", IconName::Table2, "Mode tabel", Some("ctrl-shift-t"), Box::new(keys::ToggleTable)).active(table))
             .child(button("split", IconName::Columns2, if split { "Gabungkan layar" } else { "Bagi layar" }, Some("ctrl-\\"), Box::new(keys::ToggleSplit)).active(split))
             .child(line())
             .child(button("wrap", IconName::TextWrap, "Bungkus kata", Some("alt-z"), Box::new(keys::ToggleWrap)).active(wrap))

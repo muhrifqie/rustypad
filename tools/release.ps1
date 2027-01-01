@@ -10,5 +10,9 @@ cargo build --release -p rustypad --target x86_64-pc-windows-msvc --target-dir t
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
 $out = "target/dist/RustyPad-Setup-$version.exe"
-Copy-Item target/dist/x86_64-pc-windows-msvc/release/rustypad.exe $out -Force
+# C libraries write down their sources' full paths, which rustc's remapping does not reach: same length, no name
+$latin = [Text.Encoding]::GetEncoding(28591)
+$text = $latin.GetString([IO.File]::ReadAllBytes("$PWD/target/dist/x86_64-pc-windows-msvc/release/rustypad.exe"))
+$text = $text.Replace("\Users\$env:USERNAME\", '\Users\' + ('x' * $env:USERNAME.Length) + '\')
+[IO.File]::WriteAllBytes("$PWD/$out", $latin.GetBytes($text))
 Write-Output "$out $([int]((Get-Item $out).Length / 1MB)) MB"

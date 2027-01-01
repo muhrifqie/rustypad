@@ -114,6 +114,7 @@ pub struct Workspace {
     pub(crate) guide: Option<(Entity<Guide>, Subscription)>,
     pub(crate) prefs: Option<(Entity<Prefs>, Subscription)>,
     share: Option<(Entity<crate::share_popup::SharePopup>, Subscription)>,
+    rename: Option<(Entity<crate::rename::Rename>, Subscription)>,
     hints: hints::Hints,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
     stop_scan: Arc<AtomicBool>,
@@ -188,6 +189,7 @@ impl Workspace {
             guide: None,
             prefs: None,
             share: None,
+            rename: None,
             hints: Default::default(),
             compares: Vec::new(),
             stop_scan: Arc::default(),
@@ -275,6 +277,11 @@ impl Workspace {
             PaneGroupEvent::NewTabMenu { position, .. } => self.open_popup(PopupKind::Tabs(*position), window, cx),
             PaneGroupEvent::TabContextMenu { pane, item, position } => {
                 self.open_popup(PopupKind::Tab { pane: *pane, item: *item, at: *position }, window, cx)
+            }
+            PaneGroupEvent::RenameRequested => {
+                if let Some(tab) = self.active_tab(cx) {
+                    self.open_rename(tab, window, cx);
+                }
             }
             PaneGroupEvent::UnpinRequested { pane, item } => self.toggle_pin(*pane, *item, cx),
             PaneGroupEvent::CloseRequested { pane, item } => {
@@ -664,7 +671,7 @@ impl Workspace {
             let t = tab.read(cx);
             match t.path() {
                 Some(p) => (p.parent().map(Path::to_path_buf).unwrap_or_default(), file_name(p)),
-                None => (documents_dir(), format!("{}.txt", t.title())),
+                None => (documents_dir(), format!("{}.txt", t.title().replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "-"))),
             }
         };
         let asked = cx.prompt_for_new_path(&dir, Some(&name));
@@ -1298,6 +1305,7 @@ impl Render for Workspace {
             .child(status_bar)
             .when(self.find_open, |d| d.child(self.find.clone()))
             .children(self.fonts.as_ref().map(|(f, _)| f.clone()))
+            .children(self.rename.as_ref().map(|(r, _)| r.clone()))
             .children(self.palette.as_ref().map(|(p, _)| p.clone()))
             .children(self.guide.as_ref().map(|(g, _)| g.clone()))
             .children(self.share.as_ref().map(|(s, _)| s.clone()))
