@@ -11,10 +11,23 @@ use web_time::{SystemTime, UNIX_EPOCH};
 use crate::document::{self, Loaded, OpenError};
 use crate::state::{SavedTab, State};
 
-const SAMPLES: [&str; 3] = [
-    "Halo! Ini RustyPad yang jalan langsung di browser.\n\nCoba ini:\n- ketik apa saja, lihat kursornya meluncur\n- Ctrl + scroll untuk zoom\n- Ctrl+F lalu geser jendelanya\n- tombol matahari/bulan di kanan atas untuk ganti tema\n- tombol font di toolbar\n",
-    "belanja:\n- kopi 2\n- gula 1\n- Kopi susu 3\n- teh 4\n- kopi-kopian 5\n",
-    "fn main() {\n    let nama = \"RustyPad\";\n    println!(\"halo {nama}\");\n}\n",
+/// Name, colour and text of each.
+const SAMPLES: [(&str, Option<usize>, &str); 3] = [
+    (
+        "Rilis.md",
+        None,
+        "# Rencana rilis\n\nTarget **Jumat**, jam 10.00 WIB.\n\n- [x] Mode tabel untuk teks berkolom\n- [x] Sinkron antar PC, isi dikunci dulu\n- [ ] Uji di laptop kantor\n- [ ] Kirim installer ke tim\n\n## Catatan\n\nCtrl+F untuk mencari, Ctrl+Shift+P untuk semua perintah.\nhttps://github.com/muhrifqie/rustypad\n",
+    ),
+    (
+        "Akun tim",
+        Some(3),
+        "email|sandi|paket\nandi@contoh.id|melati-27|Pro //sudah digunakan\nbudi@contoh.id|hujan-sore-4|Basic\ncitra@contoh.id|kopi-tubruk-9|Pro //aktif\ndewi@contoh.id|langit-biru-3|Pro //mati\neka@contoh.id|sepeda-tua-8|Basic\nfajar@contoh.id|rumah-kayu-5|Pro //aktif\n",
+    ),
+    (
+        "salam.rs",
+        None,
+        "use std::collections::HashMap;\n\n/// Counts how often each word appears.\nfn count(text: &str) -> HashMap<&str, usize> {\n    let mut words = HashMap::new();\n    for word in text.split_whitespace() {\n        *words.entry(word).or_insert(0) += 1;\n    }\n    words\n}\n\nfn main() {\n    let found = count(\"kopi gula kopi susu\");\n    println!(\"kopi: {}\", found[\"kopi\"]);\n}\n",
+    ),
 ];
 
 pub struct Session {
@@ -64,7 +77,7 @@ impl Session {
 
     /// The browser preview has no files: a few texts to play with.
     fn sample(dir: PathBuf) -> Self {
-        let tabs = SAMPLES.iter().enumerate().map(|(i, _)| SavedTab { number: i + 1, unsaved: Some(i.to_string()), language: (i == 2).then(|| "rust".into()), ..Default::default() });
+        let tabs = SAMPLES.iter().enumerate().map(|(i, (name, color, _))| SavedTab { name: Some((*name).into()), color: *color, number: i + 1, unsaved: Some(i.to_string()), language: [Some("markdown"), None, Some("rust")][i].map(Into::into), ..Default::default() });
         Self { dir, state: State { tabs: tabs.collect(), ..Default::default() }, written: Arc::default(), next: 1 }
     }
 
@@ -86,7 +99,7 @@ impl Session {
                 return document::load(&tab.path.unwrap_or_default()).map(Restored::File);
             };
             if cfg!(target_family = "wasm") {
-                let text = id.parse().ok().and_then(|i: usize| SAMPLES.get(i)).copied().unwrap_or_default();
+                let text = id.parse().ok().and_then(|i: usize| SAMPLES.get(i)).map_or("", |s| s.2);
                 return Ok(Restored::Unsaved { text: text.to_string(), on_disk: None });
             }
             let bytes = read_patiently(&text_file(&dir, &id)).map_err(OpenError::Io)?;

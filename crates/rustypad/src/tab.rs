@@ -289,6 +289,7 @@ impl EditorTab {
                     this.table = None;
                 }
                 this.draw_veil(cx);
+                this.mark_notes(cx);
                 cx.notify();
             }),
         ];
@@ -914,15 +915,18 @@ impl EditorTab {
         let dark = Theme::get(cx).palette().dark;
         let slanted = |color: Hsla| HighlightStyle { color: Some(color), font_style: Some(FontStyle::Italic), ..Default::default() };
         let plain = slanted(if dark { rgb(0x7ec98f) } else { rgb(0x1a7f37) }.into());
+        // where two styles meet the colour of a status wins, which would show the letters under the veil
+        let hidden = if veiled(cx) { crate::extras::secrets(&self.state.read(cx).text().to_string(), usize::MAX) } else { Vec::new() };
         let mut marks = Vec::with_capacity(found.len() * 2);
+        let mut mark = |range, style| marks.extend(crate::extras::outside(range, &hidden).into_iter().map(|r| TextDecoration::new(r, style)));
         for Note { entry, comment, status } in found {
             let Some(status) = status else {
-                marks.push(TextDecoration::new(comment, plain));
+                mark(comment, plain);
                 continue;
             };
             let color = status_color(status, dark);
             let tint = Hsla { a: if dark { 0.20 } else { 0.13 }, ..color };
-            marks.push(TextDecoration::new(comment, HighlightStyle { background_color: Some(tint), ..slanted(color) }));
+            mark(comment, HighlightStyle { background_color: Some(tint), ..slanted(color) });
             let line = match status {
                 Status::Used => HighlightStyle {
                     color: Some(color),
@@ -932,7 +936,7 @@ impl EditorTab {
                 Status::Dead => HighlightStyle { color: Some(color), ..Default::default() },
                 Status::Active => continue,
             };
-            marks.push(TextDecoration::new(entry, line));
+            mark(entry, line);
         }
         self.notes.set(marks, cx);
         if self.counts != counts {

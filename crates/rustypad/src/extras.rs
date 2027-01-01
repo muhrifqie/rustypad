@@ -145,6 +145,24 @@ pub fn stats(text: &str) -> Stats {
 
 // ---- the veil ------------------------------------------------------------------------------------------------------
 
+/// What is left of `range` without the parts in `hidden`, which are in order.
+pub fn outside(range: Range<usize>, hidden: &[Range<usize>]) -> Vec<Range<usize>> {
+    let (mut from, mut left) = (range.start, Vec::new());
+    for h in &hidden[hidden.partition_point(|h| h.end <= range.start)..] {
+        if h.start >= range.end {
+            break;
+        }
+        if h.start > from {
+            left.push(from..h.start);
+        }
+        from = from.max(h.end);
+    }
+    if from < range.end {
+        left.push(from..range.end);
+    }
+    left
+}
+
 /// The parts that are secret: what follows an account's name on its line, and what stands after a label such as
 /// "Password:". At most `most` of them.
 pub fn secrets(text: &str, most: usize) -> Vec<Range<usize>> {
@@ -161,7 +179,11 @@ pub fn secrets(text: &str, most: usize) -> Vec<Range<usize>> {
             None => LABEL.find(line).map(|m| m.end()).or_else(|| line.find(':').filter(|i| line[..*i].contains('@')).map(|i| i + 1)),
         };
         if let Some(from) = from {
-            let rest = &line[from..];
+            // a remark that only says how the account is doing ("//mati") stays readable
+            let says = crate::notes::comment_at(line, "//").filter(|at| {
+                *at >= from && matches!(crate::notes::kind(line, "//"), crate::notes::Kind::Marked(_)) && !line[*at..].contains(['|', ':', '=', '@'])
+            });
+            let rest = &line[from..says.unwrap_or(line.len())];
             let head = rest.len() - rest.trim_start().len();
             let end = from + rest.trim_end().len();
             if from + head < end {
@@ -206,11 +228,23 @@ mod tests {
     }
 
     #[test]
+    fn a_status_colours_around_what_is_secret() {
+        assert_eq!(outside(0..20, &[5..8, 12..15]), [0..5, 8..12, 15..20]);
+        assert_eq!(outside(6..14, &[0..2, 5..8, 12..15, 30..31]), [8..12]);
+        assert!(outside(5..8, &[4..9]).is_empty());
+        assert_eq!(outside(3..4, &[]), [3..4]);
+        let line = "andi@contoh.id|melati-27 //mati";
+        let shown: String = outside(0..line.len(), &secrets(line, usize::MAX)).into_iter().map(|r| &line[r]).collect();
+        assert!(!shown.contains("melati") && shown.contains("//mati"), "{shown}");
+    }
+
+    #[test]
     fn the_veil_covers_what_is_secret() {
         let hidden = |t: &str| secrets(t, 9).into_iter().map(|r| t[r].to_string()).collect::<Vec<_>>();
         assert_eq!(hidden("a@x.id|rahasia|aktif\nhalo semua\nb@x.id:satu dua "), ["rahasia|aktif", "satu dua"]);
         assert_eq!(hidden("Email: a@x.id\nPassword: p4ss\nAPI_KEY=abc"), ["p4ss", "abc"]);
         assert_eq!(cover("a@x.id|1|2\nPIN: 99"), "a@x.id|••••••\nPIN: ••••••");
+        assert_eq!(hidden("a@x.id|p4ss //sudah digunakan\na@x.id|p4ss //mati, baru: p5ss\na@x.id|p4ss //punya Budi"), ["p4ss", "p4ss //mati, baru: p5ss", "p4ss //punya Budi"]);
         assert_eq!(hidden("jam 10:30\na|\n"), Vec::<String>::new());
     }
 
