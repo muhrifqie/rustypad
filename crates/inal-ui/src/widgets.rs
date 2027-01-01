@@ -6,6 +6,8 @@ use std::rc::Rc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::{TEXT, ui};
+
 use crate::icons::{IconName, icon};
 use crate::theme::Theme;
 
@@ -29,7 +31,7 @@ pub fn icon_button(id: impl Into<ElementId>, icon: IconName) -> IconButton {
     IconButton {
         id: id.into(),
         icon,
-        size: px(33.),
+        size: ui(28.),
         tooltip: None,
         keys: None,
         active: false,
@@ -106,7 +108,7 @@ impl RenderOnce for IconButton {
             .items_center()
             .justify_center()
             .size(self.size)
-            .rounded(px(6.))
+            .rounded(ui(6.))
             .when(self.active, |d| d.bg(Hsla { a: 0.14, ..p.accent }))
             .child(icon(self.icon, px(glyph), fg));
         if !self.disabled {
@@ -137,19 +139,19 @@ impl Render for TooltipView {
         let p = *Theme::get(cx).palette();
         // a tooltip floats over anything: opaque, whatever the palette's see-through surfaces
         let bg = Hsla { a: 1.0, ..p.card_bg };
-        div().pt(px(6.)).child(
+        div().pt(ui(6.)).child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(6.))
+                .gap(ui(8.))
+                .px(ui(8.))
+                .py(ui(4.))
+                .rounded(ui(6.))
                 .bg(bg)
                 .border_1()
                 .border_color(p.border)
                 .shadow_md()
-                .text_xs()
+                .text_size(ui(TEXT))
                 .text_color(p.text)
                 .child(self.text.clone())
                 .when_some(self.keys.clone(), |d, k: SharedString| d.child(kbd_hint(k.as_ref()))),
@@ -175,10 +177,10 @@ pub fn divider_v(cx: &App) -> Div {
 /// Key caps for a keystroke as gpui writes it ("ctrl-shift-t", "ctrl-k ctrl-s"), drawn in the text colour the parent
 /// sets. Modifiers are spelled the Windows way.
 pub fn kbd_hint(keys: &str) -> Div {
-    let mut row = div().flex().items_center().gap(px(2.)).text_xs().opacity(0.75);
+    let mut row = div().flex().items_center().gap(ui(2.)).opacity(0.75);
     for (i, chord) in keys.split_whitespace().enumerate() {
         if i > 0 {
-            row = row.child(div().px(px(2.)).child(" "));
+            row = row.child(div().px(ui(2.)).child(" "));
         }
         // "ctrl--" is ctrl and minus: the key after the last separator may itself be '-'
         let (mods, key) = match chord.strip_suffix("--") {
@@ -187,7 +189,7 @@ pub fn kbd_hint(keys: &str) -> Div {
             None => chord.rsplit_once('-').unwrap_or(("", chord)),
         };
         for part in mods.split('-').filter(|p| !p.is_empty()).chain(std::iter::once(key)) {
-            row = row.child(div().px(px(4.)).rounded(px(3.)).border_1().border_color(gpui_kit::hsla(0., 0., 0.5, 0.35)).child(key_label(part)));
+            row = row.child(div().px(ui(4.)).rounded(ui(3.)).border_1().border_color(gpui_kit::hsla(0., 0., 0.5, 0.35)).child(key_label(part)));
         }
     }
     row

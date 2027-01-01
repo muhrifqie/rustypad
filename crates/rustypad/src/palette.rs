@@ -9,15 +9,15 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_ui::Theme;
+use inal_ui::{TEXT, Theme, size::scale, ui};
 use inal_ui::icons::{IconName, icon};
 use inal_ui::widgets::kbd_hint;
 
 use crate::motion::{Enter, enter};
 
-const WIDTH: f32 = 600.;
-const HEAD: f32 = 48.;
-const ROW: f32 = 38.;
+const WIDTH: f32 = 520.;
+const HEAD: f32 = 40.;
+const ROW: f32 = 30.;
 const PAD: f32 = 6.;
 
 #[derive(Clone)]
@@ -126,7 +126,7 @@ impl Palette {
             .cursor_pointer()
             .when(row == self.selected, |d| d.bg(Hsla { a: 0.14, ..p.accent }))
             .child(div().flex_1().min_w_0().truncate().child(StyledText::new(e.label.clone()).with_highlights(marks)))
-            .child(div().flex_none().max_w(px(220.)).truncate().text_xs().text_color(p.text_secondary).child(e.detail.clone()))
+            .child(div().flex_none().max_w(ui(220.)).truncate().text_color(p.text_secondary).child(e.detail.clone()))
             .when_some(e.keys.clone(), |d, keys| d.child(kbd_hint(&keys).flex_none()))
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| this.hover(row, e.position, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -137,7 +137,7 @@ impl Palette {
 }
 
 fn frame() -> Div {
-    div().h(px(ROW)).mx(px(PAD)).px(px(10.)).flex().items_center().gap(px(10.)).rounded(px(6.))
+    div().h(ui(ROW)).mx(ui(PAD)).px(ui(10.)).flex().items_center().gap(ui(10.)).rounded(ui(6.))
 }
 
 impl Focusable for Palette {
@@ -150,11 +150,11 @@ impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *Theme::get(cx).palette();
         let view = window.viewport_size();
-        let width = px(WIDTH).min(view.width - px(32.));
-        let room = (f32::from(view.height) * 0.7 - HEAD - 2. * PAD - 3.).max(ROW);
+        let width = ui(WIDTH).min(view.width - ui(32.));
+        let room = (f32::from(view.height) * 0.7 / scale() - HEAD - 2. * PAD - 3.).max(ROW);
         self.page = ((room / ROW) as usize).max(1);
 
-        let note = |text: String, color: Hsla| div().py(px(PAD)).child(frame().text_color(color).child(text)).into_any_element();
+        let note = |text: String, color: Hsla| div().py(ui(PAD)).child(frame().text_color(color).child(text)).into_any_element();
         let body = if let Some(text) = self.line_text(cx) {
             match parse_line(&text) {
                 Some((line, column)) => {
@@ -166,7 +166,7 @@ impl Render for Palette {
                         .child(div().flex_1().child(to))
                         .child(kbd_hint("enter"))
                         .on_click(cx.listener(|this, _, _, cx| this.accept(cx)));
-                    div().py(px(PAD)).child(row).into_any_element()
+                    div().py(ui(PAD)).child(row).into_any_element()
                 }
                 None => note("Ketik nomor baris, contoh :120 atau :12:5".into(), p.text_secondary),
             }
@@ -175,29 +175,29 @@ impl Render for Palette {
         } else {
             let n = self.found.len();
             let rows = cx.processor(|this, range: Range<usize>, _, cx| range.map(|row| div().w_full().child(this.row(row, cx))).collect::<Vec<_>>());
-            let list = uniform_list("palette-rows", n, rows).track_scroll(&self.scroll).h(px((n as f32 * ROW).min(room)));
-            div().py(px(PAD)).child(list).into_any_element()
+            let list = uniform_list("palette-rows", n, rows).track_scroll(&self.scroll).h(ui((n as f32 * ROW).min(room)));
+            div().py(ui(PAD)).child(list).into_any_element()
         };
 
         let head = div()
-            .h(px(HEAD))
-            .pl(px(16.))
-            .pr(px(6.))
+            .h(ui(HEAD))
+            .pl(ui(16.))
+            .pr(ui(6.))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(ui(4.))
             .border_b_1()
             .border_color(p.divider)
-            .child(icon(IconName::Search, px(16.), p.text_secondary))
-            .child(div().flex_1().min_w_0().child(Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).w_full()));
+            .child(icon(IconName::Search, ui(16.), p.text_secondary))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).w_full().text_size(ui(TEXT))));
         let card = div()
             .w(width)
-            .rounded(px(10.))
+            .rounded(ui(10.))
             .overflow_hidden()
             .bg(Hsla { a: 1., ..p.card_bg })
             .border_1()
             .border_color(if p.dark { p.border } else { Hsla { a: 0.16, ..p.border } })
-            .text_size(px(14.))
+            .text_size(ui(TEXT))
             .text_color(p.text)
             .child(head)
             .child(body);
@@ -251,7 +251,7 @@ impl Render for Palette {
                 div()
                     .absolute()
                     .left((view.width - width) * 0.5)
-                    .top((view.height * 0.1).min(px(84.)))
+                    .top((view.height * 0.1).min(ui(84.)))
                     .occlude()
                     .child(enter("palette-card", card, Enter::Down, cx)),
             )

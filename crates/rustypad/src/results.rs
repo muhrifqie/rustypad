@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_ui::Theme;
+use inal_ui::{TEXT, Theme, ui};
 use inal_ui::icons::{IconName, icon};
 use inal_ui::widgets::icon_button;
 
 use crate::folder::{FileHits, LineHit};
 
-const HEIGHT: f32 = 270.;
-const ROW: f32 = 28.;
+const HEIGHT: f32 = 240.;
+const ROW: f32 = 24.;
 
 enum Row {
     File { path: Arc<PathBuf>, name: SharedString, dir: SharedString, count: usize },
@@ -73,24 +73,24 @@ impl Results {
         let fonts = &Theme::get(cx).fonts;
         let row = div()
             .id(i)
-            .h(px(ROW))
+            .h(ui(ROW))
             .w_full()
-            .px(px(12.))
+            .px(ui(12.))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(ui(8.))
             .cursor_pointer()
             .map(|d| if self.at == Some(i) { d.bg(Hsla { a: 0.12, ..p.accent }) } else { d.hover(move |s| s.bg(p.hover)) })
             .on_click(cx.listener(move |this, _, _, cx| this.open(i, cx)));
         match &self.rows[i] {
             Row::File { name, dir, count, .. } => row
-                .child(icon(IconName::FileText, px(12.), p.accent))
+                .child(icon(IconName::FileText, ui(12.), p.accent))
                 .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name.clone()))
                 .child(div().flex_1().min_w_0().truncate().text_color(p.text_tertiary).child(dir.clone()))
                 .child(div().flex_none().text_color(p.text_secondary).child(count.to_string())),
             Row::Line { hit, text, .. } => {
                 let mark = HighlightStyle { color: Some(p.accent), font_weight: Some(FontWeight::BOLD), ..Default::default() };
-                row.child(div().w(px(52.)).flex_none().text_right().text_color(p.text_tertiary).child((hit.line + 1).to_string())).child(
+                row.child(div().w(ui(52.)).flex_none().text_right().text_color(p.text_tertiary).child((hit.line + 1).to_string())).child(
                     div()
                         .flex_1()
                         .min_w_0()
@@ -111,27 +111,27 @@ impl Render for Results {
         let count = format!("{} kecocokan di {} berkas", self.matches, self.files);
         div()
             .id("results")
-            .h(px(HEIGHT))
+            .h(ui(HEIGHT))
             .flex_none()
             .flex()
             .flex_col()
-            .text_xs()
+            .text_size(ui(TEXT))
             .border_t_1()
             .border_color(p.divider)
             .child(
                 div()
-                    .h(px(38.))
+                    .h(ui(32.))
                     .flex_none()
-                    .pl(px(12.))
-                    .pr(px(6.))
+                    .pl(ui(12.))
+                    .pr(ui(6.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(ui(10.))
                     .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(self.title.clone()))
                     .child(div().flex_1().min_w_0().truncate().text_color(p.text_secondary).child(count))
                     .child(
                         icon_button("results-close", IconName::X)
-                            .size(px(24.))
+                            .size(ui(24.))
                             .tooltip("Tutup hasil")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ResultsEvent::Closed))),
                     ),

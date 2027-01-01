@@ -23,7 +23,8 @@ use std::sync::Once;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use web_time::Instant;
-use inal_ui::Theme;
+use inal_ui::size::scale;
+use inal_ui::{TEXT, Theme, ui};
 use inal_ui::icons::{IconName, icon};
 use inal_ui::look::Palette;
 use inal_ui::motion::{Clock, Motion, Spring, springs};
@@ -93,7 +94,7 @@ impl TabBadge {
     }
 
     fn element(self, accent: Hsla, danger: Hsla, success: Hsla, muted: Hsla) -> AnyElement {
-        let slot = || div().size(px(14.)).flex_none().flex().items_center().justify_center();
+        let slot = || div().size(ui(14.)).flex_none().flex().items_center().justify_center();
         match self {
             TabBadge::Working(progress) => {
                 // Use f64 before taking `.fract()` — UNIX epoch seconds (~1.8e9) overflow f32 precision (~1.6e7),
@@ -108,7 +109,7 @@ impl TabBadge {
                             |_, _, _| {},
                             move |b, _, window, _| {
                                 let c = b.center();
-                                let r = px(5.0);
+                                let r = ui(5.0);
                                 let (start, sweep) = match progress {
                                     Some(p) => (-std::f32::consts::FRAC_PI_2, (p.min(100) as f32 / 100.0).max(0.04) * std::f32::consts::TAU),
                                     None => (turn.fract() * std::f32::consts::TAU, std::f32::consts::TAU * 0.7),
@@ -124,27 +125,27 @@ impl TabBadge {
                                 }
                             },
                         )
-                        .size(px(14.)),
+                        .size(ui(14.)),
                     )
                     .into_any_element()
             }
             TabBadge::Sparkle(glyph) => slot()
-                .child(div().text_size(px(13.)).line_height(px(14.)).font_weight(FontWeight::BOLD).text_color(CLAUDE).child(glyph))
+                .child(div().text_size(ui(13.)).line_height(ui(14.)).font_weight(FontWeight::BOLD).text_color(CLAUDE).child(glyph))
                 .into_any_element(),
             TabBadge::Waiting => slot()
                 .child(
                     div()
-                        .size(px(12.))
+                        .size(ui(12.))
                         .rounded_full()
                         .bg(Hsla { a: 0.22, ..accent })
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(div().size(px(6.)).rounded_full().bg(accent)),
+                        .child(div().size(ui(6.)).rounded_full().bg(accent)),
                 )
                 .into_any_element(),
-            TabBadge::Done(o) => slot().opacity(o.clamp(0.0, 1.0)).child(icon(IconName::Check, px(13.), success)).into_any_element(),
-            TabBadge::Error(o) => slot().opacity(o.clamp(0.0, 1.0)).child(div().size(px(7.)).rounded_full().bg(danger)).into_any_element(),
+            TabBadge::Done(o) => slot().opacity(o.clamp(0.0, 1.0)).child(icon(IconName::Check, ui(13.), success)).into_any_element(),
+            TabBadge::Error(o) => slot().opacity(o.clamp(0.0, 1.0)).child(div().size(ui(7.)).rounded_full().bg(danger)).into_any_element(),
             TabBadge::Attention(since) => {
                 // one pulse: the dot swells and settles
                 let t = (since.elapsed().as_secs_f32() / PULSE).min(1.0);
@@ -166,7 +167,7 @@ const PULSE: f32 = 0.6;
 
 /// A stroked arc of radius `r` around `c`, from `start` sweeping `sweep` radians (clockwise on screen).
 fn arc(c: Point<Pixels>, r: Pixels, start: f32, sweep: f32) -> Option<Path> {
-    let mut b = PathBuilder::stroke(px(1.6));
+    let mut b = PathBuilder::stroke(ui(1.6));
     let steps = ((sweep.abs() / 0.25).ceil() as usize).max(2);
     for i in 0..=steps {
         let a = start + sweep * i as f32 / steps as f32;
@@ -268,17 +269,25 @@ pub struct DraggedTab {
     width: f32,
 }
 
-// sizes, in pixels
-const BAR_H: f32 = 40.0;
+// sizes, in pixels at the chosen interface size
+fn bar_h() -> f32 {
+    34.0 * scale()
+}
 /// The tabs stand on the content: nothing between them and the bar's lower edge.
-const TAB_H: f32 = 37.0;
+fn tab_h() -> f32 {
+    bar_h() - TAB_TOP
+}
+fn btn() -> f32 {
+    24.0 * scale()
+}
+fn tab_min() -> f32 {
+    TAB_MIN * scale()
+}
 const TAB_TOP: f32 = 3.0;
 const TAB_GAP: f32 = 2.0;
 const BAR_PAD: f32 = 6.0;
-const BTN: f32 = 28.0;
 const GAP: f32 = 4.0;
 const MIN_PANE: f32 = 96.0;
-const LABEL: f32 = 13.5;
 
 // springs
 const PILL: Spring = Spring::new(30.0, 0.8);
@@ -1120,7 +1129,7 @@ impl PaneGroup {
             let scroll = p.scroll.value(now);
             let bx = f32::from(e.bounds.origin.x);
             let by = f32::from(e.bounds.origin.y);
-            let caret = Rect::new(bx + BAR_PAD + caret_x - scroll - 1.0, by + TAB_TOP, 2.0, TAB_H);
+            let caret = Rect::new(bx + BAR_PAD + caret_x - scroll - 1.0, by + TAB_TOP, 2.0, tab_h());
             // the position among all tabs (closing ones too) to insert before
             let vec_at = if at < ids.len() { p.pos(ids[at]).unwrap_or(p.tabs.len()) } else { p.tabs.len() };
             self.set_drop(Some(DropTarget { pane, kind: DropKind::Tabs(vec_at) }), Some(caret));
@@ -1437,7 +1446,7 @@ impl PaneGroup {
             .map(|t| {
                 let text = measure(&mut self.widths, &t.title, window, cx);
                 // padding 10 + 4, icon 14, close 18, two gaps of 6, and a little air
-                (text.ceil() + if t.icon.is_some() || t.badge.is_some() { 64.0 } else { 44.0 }).clamp(TAB_MIN, TAB_MAX)
+                (text.ceil() + if t.icon.is_some() || t.badge.is_some() { 64.0 } else { 44.0 } * scale()).clamp(tab_min(), TAB_MAX * scale())
             })
             .collect();
 
@@ -1446,7 +1455,7 @@ impl PaneGroup {
             g.size_of(id).map(|r| r.w).or(g.bounds.map(|b| b.w)).unwrap_or(800.0)
         };
         let zoom_btn = f.multi || self.zoomed.is_some();
-        let mut avail = bar_w - 2.0 * BAR_PAD - (2.0 * BTN + 6.0) - if zoom_btn { BTN + 6.0 } else { 0.0 };
+        let mut avail = bar_w - 2.0 * BAR_PAD - (2.0 * btn() + 6.0) - if zoom_btn { btn() + 6.0 } else { 0.0 };
 
         let pane = &mut self.panes[idx];
         // settled layout: live tabs fitted, closing ones 0 wide
@@ -1454,7 +1463,7 @@ impl PaneGroup {
         // names stay readable: tabs that don't fit are scrolled, with two arrows, not squeezed
         let crowded = live_w.iter().map(|w| w + TAB_GAP).sum::<f32>() - TAB_GAP > avail;
         if crowded {
-            avail -= 2.0 * BTN;
+            avail -= 2.0 * btn();
         }
         let mut fitted = live_w.into_iter();
         let mut xs = Vec::with_capacity(pane.tabs.len());
@@ -1463,7 +1472,7 @@ impl PaneGroup {
         for t in pane.tabs.iter_mut() {
             xs.push(x);
             if t.live() {
-                let w = fitted.next().unwrap_or(TAB_MIN);
+                let w = fitted.next().unwrap_or(tab_min());
                 t.fit_w = w;
                 ws.push(w);
                 x += w + TAB_GAP;
@@ -1502,7 +1511,7 @@ impl PaneGroup {
             .id(("tab-bar", id.0))
             .relative()
             .flex_none()
-            .h(px(BAR_H))
+            .h(px(bar_h()))
             .w_full()
             .overflow_hidden()
             .bg(f.bar_bg)
@@ -1568,11 +1577,11 @@ impl PaneGroup {
                     .top(px(TAB_TOP))
                     .left(px(px_))
                     .w(px(pw))
-                    .h(px(TAB_H))
-                    .rounded_t(px(7.))
+                    .h(px(tab_h()))
+                    .rounded_t(ui(7.))
                     .overflow_hidden()
                     .bg(fill)
-                    .child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(Hsla {
+                    .child(div().absolute().top_0().left_0().right_0().h(ui(2.)).bg(Hsla {
                         a: f.accent_alpha * if is_active { 1.0 } else { 0.35 },
                         ..p.accent
                     })),
@@ -1599,15 +1608,15 @@ impl PaneGroup {
                 .top(px(TAB_TOP))
                 .left(px(tx))
                 .w(px(tw))
-                .h(px(TAB_H))
+                .h(px(tab_h()))
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .pl(px(10.))
-                .pr(px(6.))
-                .rounded_t(px(7.))
+                .gap(ui(6.))
+                .pl(ui(10.))
+                .pr(ui(6.))
+                .rounded_t(ui(7.))
                 .overflow_hidden()
-                .text_size(px(LABEL))
+                .text_size(ui(TEXT))
                 .text_color(fg)
                 .opacity(if dragging.is_some_and(|(_, i)| i == t.id) { 0.35 } else { op })
                 .when_some(t.color, |d, c| {
@@ -1621,7 +1630,7 @@ impl PaneGroup {
                 .when_some(t.badge, |d, b| d.child(b.element(p.accent, p.danger, DONE_GREEN, p.text_secondary)))
                 .when(t.badge.is_none(), |d| {
                     d.when_some(t.icon.clone(), |d, path| {
-                        d.child(svg().path(path).size(px(14.)).flex_none().text_color(icon_color))
+                        d.child(svg().path(path).size(ui(14.)).flex_none().text_color(icon_color))
                     })
                 })
                 .child(div().flex_1().min_w_0().truncate().child(t.title.clone()));
@@ -1631,15 +1640,15 @@ impl PaneGroup {
                         div()
                             .id(("tab-close", t.id.0))
                             .flex_none()
-                            .size(px(18.))
-                            .rounded(px(5.))
+                            .size(ui(18.))
+                            .rounded(ui(5.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .opacity(if selected { 0.7 } else { 0.0 })
                             .group_hover("inal-tab", |s| s.opacity(1.0))
                             .hover(move |s| s.bg(p.hover))
-                            .child(icon(IconName::X, px(12.), p.text_secondary))
+                            .child(icon(IconName::X, ui(12.), p.text_secondary))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             // a click, not a mouse up: a selection or a dragged tab let go here must not close it
                             .on_click(cx.listener(move |this, _, window, cx| this.close_item(id, item, false, window, cx)))
@@ -1690,17 +1699,17 @@ impl PaneGroup {
             // a thin line between two tabs that are both at rest
             if !selected && t.live() && self.next_live(idx, t.id).is_some_and(|n| pane.active != Some(n)) {
                 strip = strip.child(
-                    div().absolute().top(px(TAB_TOP + (TAB_H - 14.0) / 2.0)).left(px(tx + tw + TAB_GAP / 2.0 - 0.5)).w(px(1.)).h(px(14.)).bg(p.divider),
+                    div().absolute().top(px(TAB_TOP + (tab_h() - 14.0) / 2.0)).left(px(tx + tw + TAB_GAP / 2.0 - 0.5)).w(px(1.)).h(ui(14.)).bg(p.divider),
                 );
             }
         }
         bar = bar.child(strip);
 
         // "+" and its menu arrow, right after the tabs
-        let plus_x = (tabs_end + 2.0).min(bar_w - BAR_PAD - if crowded { 4.0 } else { 2.0 } * BTN - if zoom_btn { BTN + 6.0 } else { 0.0 });
+        let plus_x = (tabs_end + 2.0).min(bar_w - BAR_PAD - if crowded { 4.0 } else { 2.0 } * btn() - if zoom_btn { btn() + 6.0 } else { 0.0 });
         let scroller = |name: &'static str, glyph: IconName, tip: &'static str, by: f32, off: bool| {
             let weak = weak.clone();
-            icon_button((name, id.0), glyph).size(px(BTN)).tooltip(tip).disabled(off).on_click(move |_, _, cx| {
+            icon_button((name, id.0), glyph).size(px(btn())).tooltip(tip).disabled(off).on_click(move |_, _, cx| {
                 weak.update(cx, |this, cx| {
                     let (now, animate) = (this.now(), Theme::get(cx).animate());
                     if let Some(p) = this.pane_mut(id) {
@@ -1713,7 +1722,7 @@ impl PaneGroup {
             })
         };
         let arrows = crowded.then(|| {
-            let step = (avail * 0.7).max(TAB_MIN);
+            let step = (avail * 0.7).max(tab_min());
             [
                 scroller("tabs-left", IconName::ChevronLeft, "Geser ke kiri", -step, scroll_to <= 0.5),
                 scroller("tabs-right", IconName::ChevronRight, "Geser ke kanan", step, scroll_to >= total - avail - 0.5),
@@ -1724,14 +1733,14 @@ impl PaneGroup {
         bar = bar.child(
             div()
                 .absolute()
-                .top(px((BAR_H - BTN) / 2.0))
+                .top(px((bar_h() - btn()) / 2.0))
                 .left(px(plus_x.max(BAR_PAD)))
                 .flex()
                 .items_center()
                 .children(arrows.into_iter().flatten())
                 .child(
                     icon_button(("tab-new", id.0), IconName::Plus)
-                        .size(px(BTN))
+                        .size(px(btn()))
                         .tooltip("Tab baru")
                         .keys("ctrl-n")
                         .on_click(move |_, window, cx| {
@@ -1740,7 +1749,7 @@ impl PaneGroup {
                 )
                 .child(
                     icon_button(("tab-menu", id.0), IconName::ChevronDown)
-                        .size(px(BTN - 6.0))
+                        .size(px(btn() - 6.0))
                         .tooltip("Daftar tab")
                         .on_click(move |e, window, cx| {
                             let position = e.position();
@@ -1757,9 +1766,9 @@ impl PaneGroup {
             let zoomed = self.zoomed == Some(id);
             let w3 = weak.clone();
             bar = bar.child(
-                div().absolute().top(px((BAR_H - BTN) / 2.0)).right(px(BAR_PAD)).child(
+                div().absolute().top(px((bar_h() - btn()) / 2.0)).right(px(BAR_PAD)).child(
                     icon_button(("tab-zoom", id.0), if zoomed { IconName::Minimize2 } else { IconName::Maximize2 })
-                        .size(px(BTN))
+                        .size(px(btn()))
                         .active(zoomed)
                         .tooltip(if zoomed { "Kembalikan panel" } else { "Perbesar panel" })
                         .on_click(move |_, window, cx| {
@@ -1936,7 +1945,7 @@ fn measure(cache: &mut HashMap<SharedString, f32>, text: &SharedString, window: 
         underline: None,
         strikethrough: None,
     };
-    let w = f32::from(window.text_system().shape_line(text.clone(), px(LABEL), &[run], None).width);
+    let w = f32::from(window.text_system().shape_line(text.clone(), ui(TEXT), &[run], None).width);
     if cache.len() > 512 {
         cache.clear();
     }
@@ -2017,20 +2026,20 @@ impl Render for TabPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *Theme::get(cx).palette();
         div()
-            .w(px(self.width.max(TAB_MIN)))
-            .h(px(TAB_H))
+            .w(px(self.width.max(tab_min())))
+            .h(px(tab_h()))
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(10.))
-            .rounded(px(7.))
+            .gap(ui(6.))
+            .px(ui(10.))
+            .rounded(ui(7.))
             .bg(Hsla { a: 1.0, ..p.card_bg })
             .border_1()
             .border_color(Hsla { a: 0.55, ..p.accent })
             .shadow_lg()
-            .text_size(px(LABEL))
+            .text_size(ui(TEXT))
             .text_color(p.text)
-            .when_some(self.icon.clone(), |d, path| d.child(svg().path(path).size(px(14.)).flex_none().text_color(p.accent)))
+            .when_some(self.icon.clone(), |d, path| d.child(svg().path(path).size(ui(14.)).flex_none().text_color(p.accent)))
             .child(div().flex_1().min_w_0().truncate().child(self.title.clone()))
     }
 }

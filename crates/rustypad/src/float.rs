@@ -2,14 +2,14 @@
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_ui::Theme;
+use inal_ui::{TEXT, Theme, ui};
 use inal_ui::icons::{IconName, icon};
 use inal_ui::widgets::icon_button;
 
 use crate::motion::{Enter, enter};
 
 /// Under the title bar and the toolbar.
-const TOP: f32 = 98.;
+const TOP: f32 = 78.;
 const MARGIN: f32 = 16.;
 /// This much of the card stays above the window's lower edge.
 const KEEP: f32 = 64.;
@@ -29,8 +29,8 @@ pub trait Floating: Render + Focusable + Sized {
 
 fn place(at: Option<Point<Pixels>>, width: Pixels, window: &Window) -> Point<Pixels> {
     let view = window.viewport_size();
-    let at = at.unwrap_or_else(|| point(view.width - width - px(MARGIN), px(TOP)));
-    point(at.x.min(view.width - width).max(px(0.)), at.y.min(view.height - px(KEEP)).max(px(0.)))
+    let at = at.unwrap_or_else(|| point(view.width - width - ui(MARGIN), ui(TOP)));
+    point(at.x.min(view.width - width).max(px(0.)), at.y.min(view.height - ui(KEEP)).max(px(0.)))
 }
 
 /// The card: `header` and a close button above, `body` under them. `dim`: see-through while it is not in use.
@@ -45,7 +45,7 @@ pub fn card<T: Floating>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let p = *Theme::get(cx).palette();
-    let width = px(width).min(window.viewport_size().width - px(MARGIN));
+    let width = ui(width).min(window.viewport_size().width - ui(MARGIN));
     let at = place(this.float().at, width, window);
     let held = this.float().held;
     let entity = cx.entity();
@@ -81,11 +81,10 @@ pub fn card<T: Floating>(
         .id("float-head")
         .flex()
         .items_center()
-        .gap(px(8.))
-        .h(px(36.))
-        .pl(px(8.))
-        .pr(px(4.))
-        .text_size(px(12.5))
+        .gap(ui(8.))
+        .h(ui(32.))
+        .pl(ui(8.))
+        .pr(ui(4.))
         .border_b_1()
         .border_color(p.divider)
         .map(|d| if held.is_some() { d.cursor_grabbing() } else { d.cursor_grab() })
@@ -98,17 +97,17 @@ pub fn card<T: Floating>(
                 cx.notify();
             }),
         )
-        .child(icon(IconName::GripVertical, px(13.), p.text_tertiary))
+        .child(icon(IconName::GripVertical, ui(13.), p.text_tertiary))
         .child(div().flex_1().min_w_0().flex().items_center().child(header))
-        .child(icon_button("float-close", IconName::X).size(px(26.)).tooltip("Tutup").keys("escape").on_click(cx.listener(|this, _, window, cx| this.close(window, cx))));
+        .child(icon_button("float-close", IconName::X).size(ui(24.)).tooltip("Tutup").keys("escape").on_click(cx.listener(|this, _, window, cx| this.close(window, cx))));
     let card = div()
         .w(width)
-        .rounded(px(8.))
+        .rounded(ui(8.))
         .overflow_hidden()
         .bg(Hsla { a: if dim { 0.55 } else { 1. }, ..p.card_bg })
         .border_1()
         .border_color(if p.dark { p.border } else { Hsla { a: 0.16, ..p.border } })
-        .text_xs()
+        .text_size(ui(TEXT))
         .text_color(p.text)
         .when(dim, |d| d.opacity(0.7))
         .child(head)
@@ -132,10 +131,10 @@ pub fn field(focused: bool, wrong: bool, cx: &App) -> Div {
     div()
         .flex_1()
         .min_w_0()
-        .h(px(33.))
+        .h(ui(27.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .rounded(ui(6.))
         .border_1()
         .border_color(if wrong { p.danger } else if focused { p.accent } else { Hsla { a: p.border.a.max(0.14), ..p.border } })
         .bg(p.tile_bg)
@@ -146,11 +145,11 @@ pub fn button(id: &'static str, label: impl Into<SharedString>, main: bool, enab
     div()
         .id(id)
         .flex_none()
-        .h(px(33.))
-        .px(px(12.))
+        .h(ui(27.))
+        .px(ui(12.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .rounded(ui(6.))
         .border_1()
         .map(|d| {
             if main && enabled {
@@ -173,22 +172,22 @@ pub fn checkbox(id: &'static str, label: &'static str, on: bool, cx: &App) -> St
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(7.))
-        .h(px(26.))
+        .gap(ui(7.))
+        .h(ui(26.))
         .cursor_pointer()
         .text_color(if on { p.text } else { p.text_secondary })
         .hover(move |s| s.text_color(p.text))
         .child(
             div()
-                .size(px(17.))
+                .size(ui(15.))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.))
+                .rounded(ui(4.))
                 .border_1()
                 .map(|d| if on { d.bg(p.accent).border_color(p.accent) } else { d.bg(p.tile_bg).border_color(p.text_tertiary) })
-                .when(on, |d| d.child(icon(IconName::Check, px(11.), p.accent_text))),
+                .when(on, |d| d.child(icon(IconName::Check, ui(11.), p.accent_text))),
         )
         .child(label)
 }
@@ -199,11 +198,11 @@ pub fn choice(id: (&'static str, usize), label: &'static str, on: bool, cx: &App
     div()
         .id(id)
         .flex_none()
-        .h(px(28.))
-        .px(px(10.))
+        .h(ui(24.))
+        .px(ui(8.))
         .flex()
         .items_center()
-        .rounded(px(6.))
+        .rounded(ui(6.))
         .cursor_pointer()
         .map(|d| {
             if on {

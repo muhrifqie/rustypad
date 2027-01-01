@@ -11,7 +11,7 @@ actions!(
     [
         NewTab, OpenFile, Save, SaveAs, SaveAll, CloseTab, NextTab, PrevTab, Quit, FindNext, FindPrev, ToggleWrap, ToggleNumbers,
         ToggleSpaces, ZoomIn, ZoomOut, ZoomReset,
-        FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine
+        FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine, TextMenu
     ]
 );
 

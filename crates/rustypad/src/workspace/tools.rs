@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::*;
 
-use super::Workspace;
+use super::{PopupKind, Workspace};
 use crate::keys;
 use crate::palette::{Entry, Palette, PaletteEvent};
 use crate::text_tools::Tool;
@@ -55,6 +55,7 @@ impl Workspace {
                 tab.update(cx, |t, cx| t.select_same(cx));
             }
         }))
+        .on_action(cx.listener(|this, _: &keys::TextMenu, window, cx| this.open_popup(PopupKind::Text(window.mouse_position()), window, cx)))
         .on_action(cx.listener(|this, _: &keys::CommandPalette, window, cx| this.open_palette("", window, cx)))
         .on_action(cx.listener(|this, _: &keys::GoToLine, window, cx| this.open_palette(":", window, cx)))
     }
@@ -88,9 +89,9 @@ impl Workspace {
             action("Tampilkan spasi", "Tampilan", "", Box::new(keys::ToggleSpaces)),
             action("Ganti font…", "Tampilan", "", Box::new(keys::ChooseFont)),
             action("Ganti mode terang / gelap", "Tampilan", "", Box::new(keys::ToggleTheme)),
-            action("Perbesar", "Tampilan", "ctrl-+", Box::new(keys::ZoomIn)),
-            action("Perkecil", "Tampilan", "ctrl--", Box::new(keys::ZoomOut)),
-            action("Ukuran normal", "Tampilan", "ctrl-0", Box::new(keys::ZoomReset)),
+            action("Perbesar teks", "Tampilan", "ctrl-+", Box::new(keys::ZoomIn)),
+            action("Perkecil teks", "Tampilan", "ctrl--", Box::new(keys::ZoomOut)),
+            action("Ukuran teks normal", "Tampilan", "ctrl-0", Box::new(keys::ZoomReset)),
         ];
         let weak = cx.weak_entity();
         for tool in Tool::ALL.iter().copied() {

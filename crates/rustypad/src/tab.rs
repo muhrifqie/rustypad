@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::input::{
-    Copy, Cut, Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecoration, OverviewRulerDecorationCollection, Paste, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Redo, Rope, RopeExt as _,
-    SelectAll, TabSize, Undo,
+    Copy, Cut, Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecoration, OverviewRulerDecorationCollection, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _,
+    TabSize,
 };
 use gpui_kit::*;
 use inal_panes::{PaneItem, TabBadge};
@@ -16,6 +16,7 @@ use inal_ui::{Settings, Theme};
 use crate::caret::Caret;
 use crate::document::{self, Encoding, Format, Loaded, Stamp};
 use crate::find::{self, Query, Replacement, Step};
+use crate::keys;
 use crate::language;
 use crate::state::SavedTab;
 use crate::text_tools::{self, Edit, Tool};
@@ -601,15 +602,10 @@ impl Render for EditorTab {
                         .font(fonts.mono(FontWeight::NORMAL, FontStyle::Normal))
                         .text_size(px(fonts.mono_size))
                         .line_height(relative(fonts.line_height))
-                        .context_menu(|menu, _, _| {
-                            menu.menu("Urungkan", Box::new(Undo))
-                                .menu("Ulangi", Box::new(Redo))
-                                .separator()
-                                .menu("Potong", Box::new(Cut))
-                                .menu("Salin", Box::new(Copy))
-                                .menu("Tempel", Box::new(Paste))
-                                .separator()
-                                .menu("Pilih semua", Box::new(SelectAll))
+                        // Windows would draw its own menu, at its own size: this one stays empty and the window drops ours
+                        .context_menu(|menu, window, cx| {
+                            window.dispatch_action(Box::new(keys::TextMenu), cx);
+                            menu
                         }),
                 )
                 .child(self.caret.clone()),

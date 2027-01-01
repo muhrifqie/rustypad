@@ -15,8 +15,10 @@ pub mod look;
 pub mod motion;
 pub mod paths;
 pub mod settings;
+pub mod size;
 pub mod theme;
 pub mod widgets;
 
 pub use settings::{Settings, SettingsError};
+pub use size::{TEXT, ui};
 pub use theme::{Fonts, TerminalColors, Theme, ThemeOverride};

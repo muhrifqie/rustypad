@@ -6,7 +6,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{IndentInline, Input, InputEvent, InputState, OutdentInline};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use inal_ui::Theme;
+use inal_ui::{TEXT, Theme, ui};
 use inal_ui::icons::{IconName, icon};
 use inal_ui::widgets::{icon_button, tooltip};
 
@@ -15,8 +15,8 @@ use crate::float::{self, Float, Floating, button, choice};
 use crate::folder::Filter;
 use crate::tab::EditorTab;
 
-const WIDTH: f32 = 460.;
-const ROW: f32 = 30.;
+const WIDTH: f32 = 430.;
+const ROW: f32 = 27.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -294,9 +294,9 @@ impl FindPanel {
     fn field(&self, input: &Entity<InputState>, wrong: bool, window: &Window, cx: &App) -> Div {
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         float::field(focused, wrong, cx)
-            .h(px(ROW))
-            .pr(px(3.))
-            .child(div().flex_1().min_w_0().child(Input::new(input).small().appearance(false).bordered(false).focus_bordered(false).w_full().text_size(px(13.))))
+            .h(ui(ROW))
+            .pr(ui(3.))
+            .child(div().flex_1().min_w_0().child(Input::new(input).small().appearance(false).bordered(false).focus_bordered(false).w_full().text_size(ui(TEXT))))
     }
 
     /// A small switch inside the search field.
@@ -308,12 +308,11 @@ impl FindPanel {
             .flex_none()
             .items_center()
             .justify_center()
-            .min_w(px(24.))
-            .h(px(22.))
-            .px(px(4.))
-            .rounded(px(4.))
+            .min_w(ui(24.))
+            .h(ui(22.))
+            .px(ui(4.))
+            .rounded(ui(4.))
             .cursor_pointer()
-            .text_size(px(12.))
             .map(|d| {
                 if on {
                     d.bg(Hsla { a: 0.16, ..p.accent }).text_color(p.accent)
@@ -358,8 +357,8 @@ impl Render for FindPanel {
         let tabs = PAGES.into_iter().enumerate().fold(div().flex().flex_none().gap(px(1.)), |d, (i, (to, label))| {
             d.child(
                 choice(("find-page", i), label, page == to, cx)
-                    .h(px(24.))
-                    .px(px(8.))
+                    .h(ui(24.))
+                    .px(ui(8.))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| this.open(to, None, window, cx))),
             )
@@ -368,18 +367,18 @@ impl Render for FindPanel {
         let long = self.wrong.is_some() || page == Page::Folder;
         let count = (!long).then(|| status.clone()).unwrap_or_default();
         let note = div().flex_1().min_w_0().truncate().text_color(if bad { p.danger } else { p.text_secondary });
-        let header = div().flex().flex_1().min_w_0().items_center().gap(px(8.)).child(tabs).child(note.text_right().child(count)).child(
+        let header = div().flex().flex_1().min_w_0().items_center().gap(ui(8.)).child(tabs).child(note.text_right().child(count)).child(
             icon_button("find-dim", if o.see_through { IconName::EyeOff } else { IconName::Eye })
-                .size(px(26.))
+                .size(ui(26.))
                 .active(o.see_through)
                 .tooltip("Tembus pandang saat tidak dipakai")
                 .on_click(cx.listener(|this, _, _, cx| this.change(|o| o.see_through ^= true, cx))),
         );
 
-        let small = |id: &'static str, icon: IconName, tip: &'static str| icon_button(id, icon).size(px(28.)).tooltip(tip);
-        let line = || div().flex().items_center().gap(px(4.));
-        let case = icon(IconName::CaseSensitive, px(16.), if o.match_case { p.accent } else { p.text_secondary });
-        let word = icon(IconName::WholeWord, px(16.), if o.whole_word { p.accent } else { p.text_secondary });
+        let small = |id: &'static str, icon: IconName, tip: &'static str| icon_button(id, icon).size(ui(28.)).tooltip(tip);
+        let line = || div().flex().items_center().gap(ui(4.));
+        let case = icon(IconName::CaseSensitive, ui(16.), if o.match_case { p.accent } else { p.text_secondary });
+        let word = icon(IconName::WholeWord, ui(16.), if o.whole_word { p.accent } else { p.text_secondary });
         let find = self
             .field(&self.find, self.wrong.is_some(), window, cx)
             .gap(px(1.))
@@ -392,48 +391,47 @@ impl Render for FindPanel {
             });
         let with = self
             .field(&self.with, false, window, cx)
-            .child(small("find-swap", IconName::ArrowUpDown, "Tukar isi Cari dan Ganti").size(px(22.)).on_click(cx.listener(|this, _, window, cx| this.swap(window, cx))));
+            .child(small("find-swap", IconName::ArrowUpDown, "Tukar isi Cari dan Ganti").size(ui(22.)).on_click(cx.listener(|this, _, window, cx| this.swap(window, cx))));
         let fields = div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(ui(6.))
             .child(line().child(find).when(page != Page::Folder, |d| {
                 d.child(small("do-prev", IconName::ArrowUp, "Sebelumnya (Shift+Enter)").disabled(!some).on_click(cx.listener(|this, _, _, cx| this.step(Step::Prev, cx))))
                     .child(small("do-next", IconName::ArrowDown, "Berikutnya (Enter)").disabled(!some).on_click(cx.listener(|this, _, _, cx| this.step(Step::Next, cx))))
             }))
             .when(page != Page::Find, |d| {
                 d.child(line().child(with).when(page == Page::Replace, |d| {
-                    d.child(button("do-replace", "Ganti", false, some, cx).h(px(ROW)).px(px(10.)).on_click(cx.listener(|this, _, window, cx| this.replace_one(window, cx))))
-                        .child(button("do-all", "Semua", true, some, cx).h(px(ROW)).px(px(10.)).on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))))
+                    d.child(button("do-replace", "Ganti", false, some, cx).h(ui(ROW)).px(ui(10.)).on_click(cx.listener(|this, _, window, cx| this.replace_one(window, cx))))
+                        .child(button("do-all", "Semua", true, some, cx).h(ui(ROW)).px(ui(10.)).on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))))
                 }))
             })
             .when(page == Page::Folder, |d| {
                 let folder = self
                     .field(&self.folder, false, window, cx)
-                    .child(small("find-folder", IconName::FolderOpen, "Pilih folder").size(px(22.)).on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::PickFolder))));
+                    .child(small("find-folder", IconName::FolderOpen, "Pilih folder").size(ui(22.)).on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::PickFolder))));
                 let filter = self
                     .field(&self.filter, false, window, cx)
                     .gap(px(1.))
-                    .child(self.switch("o-sub", icon(IconName::Folder, px(15.), if o.subfolders { p.accent } else { p.text_secondary }), o.subfolders, "Termasuk subfolder", |o| o.subfolders ^= true, cx))
+                    .child(self.switch("o-sub", icon(IconName::Folder, ui(15.), if o.subfolders { p.accent } else { p.text_secondary }), o.subfolders, "Termasuk subfolder", |o| o.subfolders ^= true, cx))
                     .child(self.switch("o-hidden", ".git", o.hidden, "Termasuk folder tersembunyi", |o| o.hidden ^= true, cx));
                 d.child(folder).child(filter)
             });
         let note = div().flex_1().min_w_0().truncate().text_color(if bad { p.danger } else { p.text_secondary }).child(status);
         let foot = line().when(page == Page::Folder, |d| {
             if self.scanning {
-                return d.child(button("do-stop", "Berhenti", false, true, cx).h(px(ROW)).on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Stop))));
+                return d.child(button("do-stop", "Berhenti", false, true, cx).h(ui(ROW)).on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Stop))));
             }
-            d.child(button("do-folder-replace", "Ganti di berkas…", false, folder_ready, cx).h(px(ROW)).px(px(10.)).on_click(cx.listener(|this, _, _, cx| this.replace_in_folder(cx))))
-                .child(button("do-scan", "Cari semua", true, folder_ready, cx).h(px(ROW)).px(px(10.)).on_click(cx.listener(|this, _, _, cx| this.scan(cx))))
+            d.child(button("do-folder-replace", "Ganti di berkas…", false, folder_ready, cx).h(ui(ROW)).px(ui(10.)).on_click(cx.listener(|this, _, _, cx| this.replace_in_folder(cx))))
+                .child(button("do-scan", "Cari semua", true, folder_ready, cx).h(ui(ROW)).px(ui(10.)).on_click(cx.listener(|this, _, _, cx| this.scan(cx))))
         });
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(8.))
-            .text_size(px(12.5))
+            .gap(ui(8.))
+            .p(ui(8.))
             .child(fields)
-            .when(long, |d| d.child(div().flex().items_center().gap(px(8.)).child(note).child(foot)))
+            .when(long, |d| d.child(div().flex().items_center().gap(ui(8.)).child(note).child(foot)))
             .into_any_element();
         let dim = o.see_through && !used;
         let card = float::card(self, "find-window", WIDTH, dim, header.into_any_element(), body, window, cx);

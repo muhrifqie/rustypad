@@ -8,13 +8,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use inal_ui::icons::{IconName, icon};
 use inal_ui::widgets::icon_button;
-use inal_ui::{Settings, Theme};
+use inal_ui::{Settings, TEXT, Theme, ui};
 
 use crate::float::{self, Float, Floating, checkbox};
 
-const WIDTH: f32 = 440.;
-const ROW: f32 = 40.;
-const LIST: f32 = 400.;
+const WIDTH: f32 = 380.;
+const ROW: f32 = 32.;
+const LIST: f32 = 340.;
 
 /// Name, and whether every letter is as wide as the next.
 type Fonts = Arc<Vec<(SharedString, bool)>>;
@@ -123,41 +123,41 @@ impl Render for FontPanel {
                     let choose = name.to_string();
                     let row = div()
                         .id(i)
-                        .h(px(ROW))
-                        .px(px(10.))
+                        .h(ui(ROW))
+                        .px(ui(10.))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .rounded(px(6.))
+                        .gap(ui(8.))
+                        .rounded(ui(6.))
                         .cursor_pointer()
                         .map(|d| if on { d.bg(Hsla { a: 0.14, ..p.accent }) } else { d.hover(move |s| s.bg(p.hover)) })
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).font_family(name.clone()).child(name))
-                        .when(on, |d| d.child(icon(IconName::Check, px(13.), p.accent)))
+                        .child(div().flex_1().min_w_0().truncate().text_size(ui(14.)).font_family(name.clone()).child(name))
+                        .when(on, |d| d.child(icon(IconName::Check, ui(13.), p.accent)))
                         .on_click(move |_, _, cx| Settings::update(cx, |s| s.font_family = choose.clone()));
                     // (a list row is only as wide as what is in it)
-                    div().w_full().px(px(6.)).child(row)
+                    div().w_full().px(ui(6.)).child(row)
                 })
                 .collect()
         })
         .track_scroll(&self.scroll)
-        .h(px(LIST));
+        .h(ui(LIST));
         let focused = self.filter.read(cx).focus_handle(cx).is_focused(window);
         let zoom = |by: f32| move |_: &ClickEvent, _: &mut Window, cx: &mut App| Settings::update(cx, |s| s.font_size += by);
         let body = div()
             .flex()
             .flex_col()
             .child(
-                div().p(px(12.)).pb(px(8.)).flex().items_center().gap(px(8.)).child(
+                div().p(ui(12.)).pb(ui(8.)).flex().items_center().gap(ui(8.)).child(
                     float::field(focused, false, cx)
-                        .child(Input::new(&self.filter).small().appearance(false).bordered(false).focus_bordered(false).w_full()),
+                        .child(Input::new(&self.filter).small().appearance(false).bordered(false).focus_bordered(false).w_full().text_size(ui(TEXT))),
                 )
                 .child(icon_button("font-smaller", IconName::Minus).tooltip("Perkecil").on_click(zoom(-1.)))
-                .child(div().w(px(44.)).flex_none().text_center().child(format!("{size} pt")))
+                .child(div().w(ui(44.)).flex_none().text_center().child(format!("{size} pt")))
                 .child(icon_button("font-bigger", IconName::Plus).tooltip("Perbesar").on_click(zoom(1.))),
             )
             .map(|d| {
                 if empty {
-                    d.child(div().h(px(LIST)).flex().items_center().justify_center().text_color(p.text_secondary).child(if reading {
+                    d.child(div().h(ui(LIST)).flex().items_center().justify_center().text_color(p.text_secondary).child(if reading {
                         "Membaca font…"
                     } else {
                         "Tidak ada font dengan nama itu"
@@ -167,7 +167,7 @@ impl Render for FontPanel {
                 }
             })
             .child(
-                div().px(px(14.)).py(px(8.)).border_t_1().border_color(p.divider).flex().child(
+                div().px(ui(14.)).py(ui(8.)).border_t_1().border_color(p.divider).flex().child(
                     checkbox("font-mono", "Hanya yang lebar hurufnya sama", self.mono_only, cx).on_click(cx.listener(|this, _, _, cx| {
                         this.mono_only = !this.mono_only;
                         this.reveal(cx);

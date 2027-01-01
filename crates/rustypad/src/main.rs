@@ -14,6 +14,7 @@ mod glass;
 mod instance;
 mod keys;
 mod language;
+mod menu;
 mod motion;
 mod palette;
 mod results;

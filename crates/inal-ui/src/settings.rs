@@ -45,6 +45,8 @@ pub struct Settings {
     pub line_numbers: bool,
     /// Spaces and tabs are drawn.
     pub show_spaces: bool,
+    /// The interface's size: 1 is normal, 0 follows `font_size`.
+    pub ui_scale: f32,
 }
 
 /// The terminal's default font. Cascadia Mono ships with Windows Terminal; a Mac has none of the Windows fonts, and a
@@ -73,6 +75,7 @@ impl Default for Settings {
             word_wrap: true,
             line_numbers: true,
             show_spaces: false,
+            ui_scale: 1.0,
         }
     }
 }

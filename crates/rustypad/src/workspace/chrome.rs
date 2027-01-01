@@ -10,20 +10,21 @@ use gpui_kit::*;
 use inal_panes::{ItemId, PaneId};
 use inal_ui::icons::IconName;
 use inal_ui::widgets::icon_button;
-use inal_ui::{Settings, Theme};
+use inal_ui::{Settings, TEXT, Theme, size::{FOLLOW, scale}, ui};
 
 use super::{DEFAULT_FONT_SIZE, LOGO, STATUS_HEIGHT, Workspace};
 use crate::document::{Encoding, Eol, Format};
 use crate::keys;
 use crate::language;
+use crate::menu::{Entries as _, menu_entry};
 use crate::motion::{Enter, enter};
 use crate::text_tools::Tool;
 
 const TITLE_LEFT_PAD: f32 = 12.;
 const CAPTION_BUTTONS_W: f32 = 3. * 34.;
-/// From the window's edge to the end of the menus.
-const MENUS_END: f32 = 350.;
-const TOOLBAR_HEIGHT: f32 = 46.;
+/// The logo, the menus and a gap after them, at the normal size.
+const MENUS_END: f32 = 360.;
+const TOOLBAR_HEIGHT: f32 = 38.;
 /// Counting characters walks the whole selection on every frame: past this many bytes its size is shown instead.
 const COUNT_LIMIT: usize = 1_000_000;
 
@@ -39,6 +40,8 @@ const BACKDROPS: [(&str, &str); 6] = [
     ("acrylic", "Akrilik (buram)"),
     ("glass", "Kaca (HyperGlass)"),
 ];
+const UI_SCALES: [(f32, &str); 5] =
+    [(0.9, "Kecil"), (1.0, "Normal"), (1.15, "Besar"), (1.3, "Sangat besar"), (FOLLOW, "Ikut ukuran teks")];
 /// How much of the window's own colour lies over the material (`Settings::tint`).
 const TINTS: [(i32, &str); 4] = [(-1, "Bawaan"), (20, "Bening"), (50, "Sedang"), (85, "Pekat")];
 const MENUS: [(PopupKind, &str); 6] = [
@@ -65,6 +68,8 @@ pub(crate) enum PopupKind {
     /// The list of open tabs, and one tab's menu: both open at the pointer.
     Tabs(Point<Pixels>),
     Tab { pane: PaneId, item: ItemId, at: Point<Pixels> },
+    /// The text's own menu, at the pointer as well.
+    Text(Point<Pixels>),
 }
 
 pub(crate) struct Popup {
@@ -83,7 +88,7 @@ impl Workspace {
             (t.format(), t.language(), t.focus_handle(cx))
         };
         let settings = Settings::get(cx).clone();
-        let (backdrop, own_tint) = (settings.backdrop.clone(), settings.tint);
+        let (backdrop, own_tint, ui_scale) = (settings.backdrop.clone(), settings.tint, settings.ui_scale);
         let weak = cx.weak_entity();
         let tabs: Vec<(PaneId, ItemId, SharedString, bool)> = {
             let panes = self.panes.read(cx);
@@ -106,50 +111,68 @@ impl Workspace {
             _ => None,
         };
         let menu = PopupMenu::build(window, cx, |m, window, cx| {
-            let m = m.action_context(editor).min_w(px(200.));
+            let m = m.action_context(editor.clone()).min_w(ui(200.));
             match kind {
                 PopupKind::File => m
-                    .menu("Baru", Box::new(keys::NewTab))
-                    .menu("Buka…", Box::new(keys::OpenFile))
+                    .entry("Baru", Box::new(keys::NewTab), &editor)
+                    .entry("Buka…", Box::new(keys::OpenFile), &editor)
                     .separator()
-                    .menu("Simpan", Box::new(keys::Save))
-                    .menu("Simpan sebagai…", Box::new(keys::SaveAs))
-                    .menu("Simpan semua", Box::new(keys::SaveAll))
+                    .entry("Simpan", Box::new(keys::Save), &editor)
+                    .entry("Simpan sebagai…", Box::new(keys::SaveAs), &editor)
+                    .entry("Simpan semua", Box::new(keys::SaveAll), &editor)
                     .separator()
-                    .menu("Tutup tab", Box::new(keys::CloseTab))
-                    .menu("Keluar", Box::new(keys::Quit)),
+                    .entry("Tutup tab", Box::new(keys::CloseTab), &editor)
+                    .entry("Keluar", Box::new(keys::Quit), &editor),
                 PopupKind::Edit => m
-                    .menu("Urungkan", Box::new(Undo))
-                    .menu("Ulangi", Box::new(Redo))
+                    .entry("Urungkan", Box::new(Undo), &editor)
+                    .entry("Ulangi", Box::new(Redo), &editor)
                     .separator()
-                    .menu("Potong", Box::new(Cut))
-                    .menu("Salin", Box::new(Copy))
-                    .menu("Tempel", Box::new(Paste))
+                    .entry("Potong", Box::new(Cut), &editor)
+                    .entry("Salin", Box::new(Copy), &editor)
+                    .entry("Tempel", Box::new(Paste), &editor)
                     .separator()
-                    .menu("Pilih semua", Box::new(SelectAll))
-                    .menu("Pilih kata yang sama berikutnya", Box::new(keys::SelectNext))
-                    .menu("Pilih semua kata yang sama", Box::new(keys::SelectSame))
+                    .entry("Pilih semua", Box::new(SelectAll), &editor)
+                    .entry("Pilih kata yang sama berikutnya", Box::new(keys::SelectNext), &editor)
+                    .entry("Pilih semua kata yang sama", Box::new(keys::SelectSame), &editor)
                     .separator()
-                    .menu("Komentar / batal komentar", Box::new(keys::ToggleComment)),
+                    .entry("Komentar / batal komentar", Box::new(keys::ToggleComment), &editor),
+                PopupKind::Text(_) => m
+                    .entry("Urungkan", Box::new(Undo), &editor)
+                    .entry("Ulangi", Box::new(Redo), &editor)
+                    .separator()
+                    .entry("Potong", Box::new(Cut), &editor)
+                    .entry("Salin", Box::new(Copy), &editor)
+                    .entry("Tempel", Box::new(Paste), &editor)
+                    .separator()
+                    .entry("Pilih semua", Box::new(SelectAll), &editor),
                 PopupKind::Find => m
-                    .menu("Cari…", Box::new(Search))
-                    .menu("Ganti…", Box::new(Replace))
-                    .menu("Cari di folder…", Box::new(keys::FindInFolder))
+                    .entry("Cari…", Box::new(Search), &editor)
+                    .entry("Ganti…", Box::new(Replace), &editor)
+                    .entry("Cari di folder…", Box::new(keys::FindInFolder), &editor)
                     .separator()
-                    .menu("Berikutnya", Box::new(keys::FindNext))
-                    .menu("Sebelumnya", Box::new(keys::FindPrev))
+                    .entry("Berikutnya", Box::new(keys::FindNext), &editor)
+                    .entry("Sebelumnya", Box::new(keys::FindPrev), &editor)
                     .separator()
-                    .menu("Ke baris…", Box::new(keys::GoToLine)),
+                    .entry("Ke baris…", Box::new(keys::GoToLine), &editor),
                 PopupKind::View => m
-                    .menu_with_check("Bungkus kata", settings.word_wrap, Box::new(keys::ToggleWrap))
-                    .menu_with_check("Nomor baris", settings.line_numbers, Box::new(keys::ToggleNumbers))
-                    .menu_with_check("Tampilkan spasi", settings.show_spaces, Box::new(keys::ToggleSpaces))
+                    .item(menu_entry("Bungkus kata", Box::new(keys::ToggleWrap), &editor).checked(settings.word_wrap))
+                    .item(menu_entry("Nomor baris", Box::new(keys::ToggleNumbers), &editor).checked(settings.line_numbers))
+                    .item(menu_entry("Tampilkan spasi", Box::new(keys::ToggleSpaces), &editor).checked(settings.show_spaces))
                     .separator()
-                    .menu("Perbesar", Box::new(keys::ZoomIn))
-                    .menu("Perkecil", Box::new(keys::ZoomOut))
-                    .menu("Ukuran normal", Box::new(keys::ZoomReset))
+                    .entry("Perbesar teks", Box::new(keys::ZoomIn), &editor)
+                    .entry("Perkecil teks", Box::new(keys::ZoomOut), &editor)
+                    .entry("Ukuran teks normal", Box::new(keys::ZoomReset), &editor)
                     .separator()
-                    .menu("Font…", Box::new(keys::ChooseFont))
+                    .entry("Font…", Box::new(keys::ChooseFont), &editor)
+                    .submenu("Ukuran tampilan", window, cx, move |m, _, _| {
+                        UI_SCALES.into_iter().fold(m, |m, (scale, label)| {
+                            m.item(
+                                PopupMenuItem::new(label)
+                                    .checked(ui_scale == scale)
+                                    .on_click(move |_, _, cx| Settings::update(cx, |s| s.ui_scale = scale)),
+                            )
+                        })
+                    })
                     .submenu("Tema", window, cx, move |m, _, _| {
                         THEMES.into_iter().fold(m, |m, (key, label)| {
                             m.item(
@@ -176,18 +199,18 @@ impl Workspace {
                         })
                     }),
                 PopupKind::Tools => {
-                    let m = m.menu("Semua perintah…", Box::new(keys::CommandPalette)).separator();
+                    let m = m.entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).separator();
                     let m = Tool::ALL.iter().enumerate().fold(m, |m, (i, tool)| {
                         // a line between the groups: lines, order, letters, formats
                         let m = if matches!(tool, Tool::SortAsc | Tool::Upper | Tool::JsonFormat) { m.separator() } else { m };
-                        m.menu(tool.label(), Box::new(keys::RunTool(i)))
+                        m.entry(tool.label(), Box::new(keys::RunTool(i)), &editor)
                     });
-                    m.max_h(px(860.).min(window.viewport_size().height - px(80.))).scrollable(true)
+                    m.max_h(ui(860.).min(window.viewport_size().height - ui(80.))).scrollable(true)
                 }
                 PopupKind::Encode => eol_items(encoding_items(m.label("Enkode"), format, &weak).separator().label("Akhir baris"), format, &weak),
                 PopupKind::StatusEncoding => encoding_items(m, format, &weak),
                 PopupKind::StatusLanguage => {
-                    let m = m.max_h(px(620.).min(window.viewport_size().height - px(80.))).scrollable(true);
+                    let m = m.max_h(ui(620.).min(window.viewport_size().height - ui(80.))).scrollable(true);
                     language::ALL.into_iter().fold(m, |m, (name, label)| {
                         let weak = weak.clone();
                         m.item(PopupMenuItem::new(label).checked(name == language).on_click(move |_, _, cx| {
@@ -196,7 +219,7 @@ impl Workspace {
                     })
                 }
                 PopupKind::StatusEol => eol_items(m, format, &weak),
-                PopupKind::Tabs(_) => tabs.into_iter().fold(m.max_w(px(360.)).max_h(px(420.)).scrollable(true), |m, (pane, item, title, active)| {
+                PopupKind::Tabs(_) => tabs.into_iter().fold(m.max_w(ui(360.)).max_h(ui(420.)).scrollable(true), |m, (pane, item, title, active)| {
                     let weak = weak.clone();
                     m.item(PopupMenuItem::new(title).checked(active).on_click(move |_, window, cx| {
                         weak.update(cx, |this, cx| this.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx))).ok();
@@ -255,17 +278,17 @@ impl Workspace {
         let popup = self.popup.as_ref().filter(|p| p.kind == kind)?;
         let (anchor, from) = if up { (Anchor::BottomRight, Enter::Up) } else { (Anchor::TopLeft, Enter::Down) };
         let menu = enter("popup", div().occlude().child(popup.menu.clone()), from, cx);
-        let menu = deferred(anchored().anchor(anchor).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(1);
+        let menu = deferred(anchored().anchor(anchor).snap_to_window_with_margin(ui(8.)).child(menu)).with_priority(1);
         // the menu hangs from this empty box at the button's edge
-        Some(div().absolute().map(|d| if up { d.top(px(-4.)).right_0() } else { d.bottom(px(-4.)).left_0() }).child(menu).into_any_element())
+        Some(div().absolute().map(|d| if up { d.top(ui(-4.)).right_0() } else { d.bottom(ui(-4.)).left_0() }).child(menu).into_any_element())
     }
 
     /// The menus that open at the pointer.
     pub(super) fn render_pointer_popup(&self, cx: &App) -> Option<AnyElement> {
         let popup = self.popup.as_ref()?;
-        let (PopupKind::Tabs(at) | PopupKind::Tab { at, .. }) = popup.kind else { return None };
+        let (PopupKind::Tabs(at) | PopupKind::Text(at) | PopupKind::Tab { at, .. }) = popup.kind else { return None };
         let menu = enter("popup", div().occlude().child(popup.menu.clone()), Enter::Down, cx);
-        Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(1).into_any_element())
+        Some(deferred(anchored().position(at).snap_to_window_with_margin(ui(8.)).child(menu)).with_priority(1).into_any_element())
     }
 
     fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
@@ -291,12 +314,12 @@ impl Workspace {
                     .relative()
                     // a hitbox of its own, so the title bar's drag area does not take the click
                     .occlude()
-                    .h(px(26.))
-                    .px(px(8.))
+                    .h(ui(24.))
+                    .px(ui(8.))
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
-                    .text_size(px(12.5))
+                    .rounded(ui(6.))
+                    .text_size(ui(TEXT))
                     .text_color(if open { p.text } else { p.text_secondary })
                     .when(open, |d| d.bg(p.pressed))
                     .hover(move |s| s.bg(p.hover).text_color(p.text))
@@ -318,9 +341,9 @@ impl Workspace {
                     .children(self.popup_under(kind, false, cx)),
             );
         }
-        // in the middle of the window, not of what the menus leave; a narrow window has no room for that
-        let window_w = TITLE_LEFT_PAD + bar_w + CAPTION_BUTTONS_W;
-        let title_right = if window_w - 2. * MENUS_END > 160. { MENUS_END - CAPTION_BUTTONS_W } else { 12. };
+        // The name stands in the middle of the window. The two sides grow alike, each from what the bar leaves out at
+        // the other end, and the left one never goes under the menus: a narrow window pushes the name right.
+        let side = |from: f32, least: f32| div().flex_grow_1().flex_shrink_1().flex_basis(px(from)).min_w(px(least));
         TitleBar::new()
             .bg(p.titlebar_bg)
             .border_color(Hsla { a: 0.0, ..p.divider })
@@ -334,24 +357,31 @@ impl Workspace {
                     .overflow_hidden()
                     .h_full()
                     .items_center()
-                    .gap(px(10.))
-                    .child(svg().path(LOGO).size(px(18.)).flex_none().text_color(p.accent))
+                    .gap(ui(10.))
+                    .child(svg().path(LOGO).size(ui(16.)).flex_none().text_color(p.accent))
                     .child(menus)
                     .child(
                         div()
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .left(px(MENUS_END - TITLE_LEFT_PAD))
-                            .right(px(title_right))
+                            .left_0()
+                            .right_0()
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .gap(px(7.))
-                            .text_size(px(13.))
+                            .text_size(ui(TEXT))
                             .text_color(p.text_secondary)
-                            .when(dirty, |d| d.child(div().size(px(6.)).flex_none().rounded_full().bg(p.accent)))
-                            .child(div().min_w_0().truncate().child(title)),
+                            .child(side(CAPTION_BUTTONS_W, MENUS_END * scale()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap(ui(7.))
+                                    .when(dirty, |d| d.child(div().size(ui(6.)).flex_none().rounded_full().bg(p.accent)))
+                                    .child(div().min_w_0().truncate().child(title)),
+                            )
+                            .child(side(TITLE_LEFT_PAD, 12.)),
                     ),
             )
             .into_any_element()
@@ -388,18 +418,16 @@ impl Workspace {
                 window.dispatch_action(action.boxed_clone(), cx);
             })
         };
-        let line = || div().w(px(1.)).h(px(16.)).mx(px(6.)).flex_none().bg(p.divider);
-        div()
-            .id("toolbar")
+        let line = || div().w(px(1.)).h(ui(16.)).mx(ui(6.)).flex_none().bg(p.divider);
+        // the wheel reaches what a narrow window cuts off
+        let tools = div()
+            .id("tools")
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .items_center()
-            .overflow_hidden()
-            .h(px(TOOLBAR_HEIGHT))
-            .px(px(8.))
-            .gap(px(2.))
-            // a click here leaves the keyboard in the text
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .overflow_x_scroll()
+            .gap(ui(2.))
             .child(button("new", IconName::FilePlus, "Baru", Some("ctrl-n"), Box::new(keys::NewTab)))
             .child(button("open", IconName::FolderOpen, "Buka", Some("ctrl-o"), Box::new(keys::OpenFile)))
             .child(button("save", IconName::Save, "Simpan", Some("ctrl-s"), Box::new(keys::Save)).disabled(!can_save))
@@ -417,16 +445,26 @@ impl Workspace {
             .child(button("replace", IconName::Replace, "Ganti", Some("ctrl-h"), Box::new(Replace)))
             .child(button("find-folder", IconName::FolderSearch, "Cari di folder", Some("ctrl-shift-f"), Box::new(keys::FindInFolder)))
             .child(line())
-            .child(button("zoom-in", IconName::ZoomIn, "Perbesar", Some("ctrl-+"), Box::new(keys::ZoomIn)))
-            .child(button("zoom-out", IconName::ZoomOut, "Perkecil", Some("ctrl--"), Box::new(keys::ZoomOut)))
+            .child(button("zoom-in", IconName::ZoomIn, "Perbesar teks", Some("ctrl-+"), Box::new(keys::ZoomIn)))
+            .child(button("zoom-out", IconName::ZoomOut, "Perkecil teks", Some("ctrl--"), Box::new(keys::ZoomOut)))
             .child(line())
             .child(button("wrap", IconName::TextWrap, "Bungkus kata", Some("alt-z"), Box::new(keys::ToggleWrap)).active(wrap))
             .child(button("spaces", IconName::Pilcrow, "Tampilkan spasi", None, Box::new(keys::ToggleSpaces)).active(spaces))
             .child(button("numbers", IconName::ListOrdered, "Nomor baris", None, Box::new(keys::ToggleNumbers)).active(numbers))
             .child(line())
             .child(button("palette", IconName::Command, "Semua perintah", Some("ctrl-shift-p"), Box::new(keys::CommandPalette)))
-            .child(button("font", IconName::ALargeSmall, "Font", None, Box::new(keys::ChooseFont)))
-            .child(div().flex_1())
+            .child(button("font", IconName::ALargeSmall, "Font", None, Box::new(keys::ChooseFont)));
+        div()
+            .id("toolbar")
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(ui(TOOLBAR_HEIGHT))
+            .px(ui(8.))
+            .gap(ui(2.))
+            // a click here leaves the keyboard in the text
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .child(tools)
             .child(button(
                 "theme",
                 if p.dark { IconName::Sun } else { IconName::Moon },
@@ -446,9 +484,9 @@ impl Workspace {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(STATUS_HEIGHT))
-            .px(px(4.))
-            .text_size(px(13.))
+            .h(ui(STATUS_HEIGHT))
+            .px(ui(4.))
+            .text_size(ui(TEXT))
             .text_color(p.text_secondary)
             .border_t_1()
             .border_color(p.divider)
@@ -471,10 +509,10 @@ impl Workspace {
         let (format, font_size) = (tab.format(), Settings::get(cx).font_size);
         let eol = EOLS.iter().find(|(e, _)| *e == format.eol).map_or("", |(_, l)| *l);
 
-        let line = || div().w(px(1.)).h(px(12.)).flex_none().bg(p.divider);
-        let cell = || div().flex().flex_none().items_center().h_full().px(px(10.));
+        let line = || div().w(px(1.)).h(ui(12.)).flex_none().bg(p.divider);
+        let cell = || div().flex().flex_none().items_center().h_full().px(ui(10.));
         let button = |id: &'static str| {
-            cell().id(id).relative().h(px(24.)).px(px(9.)).mx(px(2.)).rounded(px(5.)).cursor_pointer().hover(move |s| s.bg(p.hover).text_color(p.text))
+            cell().id(id).relative().h(ui(20.)).px(ui(8.)).mx(ui(2.)).rounded(ui(5.)).cursor_pointer().hover(move |s| s.bg(p.hover).text_color(p.text))
         };
         let dropping = |id: &'static str, kind: PopupKind, label: SharedString, cx: &mut Context<Self>| {
             let open = self.is_open(kind);

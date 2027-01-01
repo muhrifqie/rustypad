@@ -19,7 +19,7 @@ use gpui_kit::*;
 use inal_panes::{ItemId, PaneGroup, PaneGroupEvent, PaneId};
 use inal_ui::icons::IconName;
 use inal_ui::widgets::icon_button;
-use inal_ui::{Settings, SettingsError, Theme};
+use inal_ui::{Settings, SettingsError, TEXT, Theme, ui};
 
 use crate::document::{self, Stamp, same_path};
 use crate::find::Step;
@@ -39,7 +39,7 @@ pub(crate) use tools::TOOL_KEYS;
 
 pub const LOGO: &str = "rustypad/icon.svg";
 
-const STATUS_HEIGHT: f32 = 31.;
+const STATUS_HEIGHT: f32 = 26.;
 const DEFAULT_FONT_SIZE: f32 = 14.;
 /// Changes are on disk this long after they are made; a big text, which takes longer to write, a little later.
 const BACKUP_AFTER: Duration = Duration::from_secs(1);
@@ -777,35 +777,35 @@ impl Workspace {
             return None;
         }
         let p = *Theme::get(cx).palette();
-        let mut stack = div().absolute().right(px(14.)).bottom(px(STATUS_HEIGHT + 12.)).flex().flex_col().gap(px(8.)).w(px(340.));
+        let mut stack = div().absolute().right(ui(14.)).bottom(ui(STATUS_HEIGHT + 12.)).flex().flex_col().gap(ui(8.)).w(ui(340.));
         for t in &self.toasts {
             let id = t.id;
             stack = stack.child(enter(
                 ("toast", id as usize),
                 div()
                     .occlude()
-                    .px(px(12.))
-                    .py(px(10.))
-                    .rounded(px(10.))
+                    .px(ui(12.))
+                    .py(ui(10.))
+                    .rounded(ui(10.))
                     .bg(Hsla { a: 1.0, ..p.card_bg })
                     .border_1()
                     .border_color(p.border)
                     .flex()
                     .items_start()
-                    .gap(px(10.))
-                    .text_xs()
-                    .child(div().mt(px(5.)).size(px(7.)).flex_none().rounded_full().bg(if t.error { p.danger } else { p.accent }))
+                    .gap(ui(10.))
+                    .text_size(ui(TEXT))
+                    .child(div().mt(ui(5.)).size(ui(7.)).flex_none().rounded_full().bg(if t.error { p.danger } else { p.accent }))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(ui(2.))
                             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t.title.clone()))
                             .child(div().text_color(p.text_secondary).child(t.body.clone())),
                     )
-                    .child(icon_button(("toast-close", id as usize), IconName::X).size(px(24.)).on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx)))),
+                    .child(icon_button(("toast-close", id as usize), IconName::X).size(ui(24.)).on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx)))),
                 Enter::Left,
                 cx,
             ));
@@ -838,26 +838,27 @@ impl Workspace {
             ),
         };
         let button = |id: &'static str, label: &'static str| {
-            div().id(id).px(px(12.)).py(px(6.)).rounded(px(7.)).border_1().text_xs().cursor_pointer().child(label)
+            div().id(id).px(ui(12.)).py(ui(5.)).rounded(ui(6.)).border_1().cursor_pointer().child(label)
         };
         let plain = |id, label| button(id, label).bg(p.tile_bg).border_color(p.border).text_color(p.text).hover(move |s| s.bg(p.hover));
         let card = div()
-                        .w(px(380.))
-                        .p(px(18.))
-                        .rounded(px(12.))
+                        .w(ui(380.))
+                    .text_size(ui(TEXT))
+                        .p(ui(18.))
+                        .rounded(ui(12.))
                         .bg(Hsla { a: 1.0, ..p.card_bg })
                         .border_1()
                         .border_color(p.border)
                         .flex()
                         .flex_col()
-                        .gap(px(14.))
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
-                        .child(div().text_xs().text_color(p.text_secondary).child(text))
+                        .gap(ui(14.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
+                        .child(div().text_color(p.text_secondary).child(text))
                         .child(
                             div()
                                 .flex()
                                 .justify_end()
-                                .gap(px(8.))
+                                .gap(ui(8.))
                                 .child(plain("question-cancel", "Batal").on_click(cx.listener(|this, _, window, cx| this.answer_cancel(window, cx))))
                                 .when(!discard.is_empty(), |d| d.child(plain("question-discard", discard).on_click(cx.listener(|this, _, window, cx| this.answer_discard(window, cx)))))
                                 .child(
