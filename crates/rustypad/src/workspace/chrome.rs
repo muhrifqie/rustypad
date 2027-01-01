@@ -128,6 +128,9 @@ impl Workspace {
                     .entry("Simpan sebagai…", Box::new(keys::SaveAs), &editor)
                     .entry("Simpan semua", Box::new(keys::SaveAll), &editor)
                     .separator()
+                    .entry("Riwayat versi…", Box::new(keys::ShowHistory), &editor)
+                    .entry("Bandingkan dengan…", Box::new(keys::CompareWith), &editor)
+                    .separator()
                     .entry("Pengaturan", Box::new(keys::ShowPrefs), &editor)
                     .separator()
                     .entry("Tutup tab", Box::new(keys::CloseTab), &editor)
@@ -225,7 +228,7 @@ impl Workspace {
                         })
                     }),
                 PopupKind::Tools => {
-                    let m = m.entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).entry("Panduan pintasan…", Box::new(keys::ShowGuide), &editor).separator();
+                    let m = m.entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).entry("Panduan pintasan…", Box::new(keys::ShowGuide), &editor).entry("Cari akun dobel", Box::new(keys::FindDoubles), &editor).separator();
                     let m = Tool::ALL.iter().enumerate().fold(m, |m, (i, tool)| {
                         // a line between the groups: lines, order, letters, formats
                         let m = if matches!(tool, Tool::SortAsc | Tool::Upper | Tool::JsonFormat) { m.separator() } else { m };
@@ -514,7 +517,7 @@ impl Workspace {
             // a click here leaves the keyboard in the text
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .child(tools)
-            .child(button("prefs", IconName::Settings, "Pengaturan", Some("ctrl-,"), Box::new(keys::ShowPrefs)).active(self.active_tab(cx).is_none()))
+            .child(button("prefs", IconName::Settings, "Pengaturan", Some("ctrl-,"), Box::new(keys::ShowPrefs)).active(self.prefs.as_ref().is_some_and(|(p, _)| self.panes.read(cx).active_item().is_some_and(|i| i.view().entity_id() == p.entity_id()))))
             .child(button(
                 "theme",
                 if p.dark { IconName::Sun } else { IconName::Moon },

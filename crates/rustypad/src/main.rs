@@ -2,9 +2,11 @@
 
 //! RustyPad: a text editor built with GPUI, in the look of the rustyfiles family.
 
+mod accounts;
 mod block;
 mod caret;
 mod columns;
+mod compare;
 mod document;
 mod find;
 mod find_panel;
@@ -12,6 +14,7 @@ mod float;
 mod folder;
 mod font_panel;
 mod glass;
+mod history;
 #[cfg(not(target_family = "wasm"))]
 mod instance;
 mod keys;

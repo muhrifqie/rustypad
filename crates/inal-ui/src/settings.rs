@@ -49,6 +49,8 @@ pub struct Settings {
     pub highlight_same: bool,
     /// An opening bracket or quote brings its closing one (texts opened from then on).
     pub auto_close: bool,
+    /// Every save keeps what the file held.
+    pub keep_history: bool,
     /// The interface's size: 1 is normal, 0 follows `font_size`.
     pub ui_scale: f32,
 }
@@ -81,6 +83,7 @@ impl Default for Settings {
             show_spaces: false,
             highlight_same: true,
             auto_close: true,
+            keep_history: true,
             ui_scale: 1.0,
         }
     }

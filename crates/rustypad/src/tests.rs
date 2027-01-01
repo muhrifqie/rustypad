@@ -870,3 +870,59 @@ fn the_settings_page_is_one_tab_and_the_window_works_around_it(cx: &mut TestAppC
     assert_eq!(titles(&ws, cx), ["a.txt"]);
     assert_eq!(text(&ws, cx), "isi");
 }
+
+#[gpui::test]
+fn an_older_version_is_compared_and_comes_back(cx: &mut TestAppContext) {
+    use crate::compare::CompareEvent;
+    let dir = temp_dir("versions");
+    let file = write(&dir.join("akun.txt"), b"a@x.id|1\nb@x.id|2");
+    let (ws, cx) = start(vec![file.clone()], cx);
+    cx.simulate_keystrokes("ctrl-alt-h");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, _| ws.palette.is_none() && ws.toasts.len() == 1), "nothing was saved yet");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(crate::history::list(&crate::history::dir(), &file).len(), 2);
+    // the oldest is the last in the list
+    cx.simulate_keystrokes("ctrl-alt-h");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, _| ws.palette.is_some()));
+    cx.simulate_keystrokes("up enter");
+    cx.run_until_parked();
+    let compare = ws.read_with(cx, |ws, _| ws.compares[0].0.clone());
+    assert_eq!(compare.read_with(cx, |c, _| c.counts()), [1, 0, 0]);
+    let tab = ws.read_with(cx, |ws, _| ws.tabs[0].clone());
+    compare.update(cx, |_, cx| cx.emit(CompareEvent::Restore { tab: tab.clone(), text: "a@x.id|1\nb@x.id|2".into() }));
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "a@x.id|1\nb@x.id|2");
+    assert!(dirty(&ws, cx));
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(compare.read_with(cx, |c, _| c.counts()), [0; 3], "it follows the tab");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text(&ws, cx), "xa@x.id|1\nb@x.id|2");
+}
+
+#[gpui::test]
+fn accounts_listed_twice_are_found_in_all_tabs(cx: &mut TestAppContext) {
+    let dir = temp_dir("doubles");
+    let files = [("a.txt", "a@x.id|1\nb@x.id|2"), ("b.txt", "c@x.id\nA@x.id|3")].map(|(n, t)| write(&dir.join(n), t.as_bytes()));
+    let (ws, cx) = start(files.to_vec(), cx);
+    cx.simulate_keystrokes("ctrl-alt-e");
+    cx.run_until_parked();
+    let results = ws.read_with(cx, |ws, _| ws.results.as_ref().unwrap().0.clone());
+    assert_eq!(results.read_with(cx, |r, _| r.matches), 2);
+    // two sides of a split window are compared at once
+    cx.update(|window, cx| ws.update(cx, |ws, cx| {
+        let (pane, item) = (ws.panes.read(cx).active_pane(), ws.panes.read(cx).active_item_id().unwrap());
+        ws.split_tab(pane, item, inal_panes::SplitDirection::Right, window, cx);
+    }));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-alt-d");
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, cx| ws.compares[0].0.read(cx).counts()), [2, 0, 0]);
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |ws, _| ws.compares.is_empty()));
+}

@@ -4,6 +4,7 @@
 mod chrome;
 mod search;
 mod tools;
+mod versions;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ use inal_ui::widgets::icon_button;
 use inal_ui::{Settings, SettingsError, TEXT, Theme, ui};
 
 use crate::caret::Zoom;
+use crate::compare::Compare;
 use crate::document::{self, Stamp, same_path};
 use crate::find::Step;
 use crate::find_panel::{FindPanel, Page};
@@ -106,6 +108,7 @@ pub struct Workspace {
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
     pub(crate) guide: Option<(Entity<Guide>, Subscription)>,
     pub(crate) prefs: Option<(Entity<Prefs>, Subscription)>,
+    pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
     stop_scan: Arc<AtomicBool>,
     save_task: Option<Task<()>>,
     /// How much larger the text of each side is, while the window is split.
@@ -174,6 +177,7 @@ impl Workspace {
             palette: None,
             guide: None,
             prefs: None,
+            compares: Vec::new(),
             stop_scan: Arc::default(),
             save_task: None,
             zooms: HashMap::new(),
@@ -265,6 +269,7 @@ impl Workspace {
                         other.update(cx, |t, cx| t.leave_twin(cx));
                     }
                 }
+                self.compares.retain(|(c, _)| open.contains(&c.entity_id()));
                 self.prefs.take_if(|(p, _)| !open.contains(&p.entity_id()));
                 self.tabs.retain(|t| open.contains(&t.entity_id()));
                 self.tab_subs.retain(|(id, _)| open.contains(id));

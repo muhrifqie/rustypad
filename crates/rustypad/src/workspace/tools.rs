@@ -89,6 +89,9 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &keys::TextMenu, window, cx| this.open_popup(PopupKind::Text(window.mouse_position()), window, cx)))
         .on_action(cx.listener(|this, _: &keys::ShowGuide, window, cx| this.toggle_guide(window, cx)))
+        .on_action(cx.listener(|this, _: &keys::ShowHistory, window, cx| this.show_history(window, cx)))
+        .on_action(cx.listener(|this, _: &keys::CompareWith, window, cx| this.compare_with(window, cx)))
+        .on_action(cx.listener(|this, _: &keys::FindDoubles, window, cx| this.find_doubles(window, cx)))
         .on_action(cx.listener(|this, _: &keys::ShowPrefs, window, cx| this.open_prefs(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CommandPalette, window, cx| this.open_palette("", window, cx)))
         .on_action(cx.listener(|this, _: &keys::GoToLine, window, cx| this.open_palette(":", window, cx)))
@@ -108,6 +111,9 @@ impl Workspace {
             action("Simpan", "Berkas", "ctrl-s", Box::new(keys::Save)),
             action("Simpan sebagai…", "Berkas", "ctrl-shift-s", Box::new(keys::SaveAs)),
             action("Simpan semua", "Berkas", "ctrl-alt-s", Box::new(keys::SaveAll)),
+            action("Riwayat versi…", "Berkas", "ctrl-alt-h", Box::new(keys::ShowHistory)),
+            action("Bandingkan dengan…", "Berkas", "ctrl-alt-d", Box::new(keys::CompareWith)),
+            action("Cari akun dobel", "Alat teks", "ctrl-alt-e", Box::new(keys::FindDoubles)),
             action("Tutup tab", "Berkas", "ctrl-w", Box::new(keys::CloseTab)),
             action("Urungkan", "Edit", "ctrl-z", Box::new(Undo)),
             action("Ulangi", "Edit", "ctrl-y", Box::new(Redo)),
@@ -175,7 +181,11 @@ impl Workspace {
 
     pub(crate) fn open_palette(&mut self, start: &str, window: &mut Window, cx: &mut Context<Self>) {
         let entries = self.entries(cx);
-        let palette = cx.new(|cx| Palette::new(entries, start, window, cx));
+        self.show_palette(entries, start, "Ketik perintah, nama tab, atau :nomor baris", window, cx);
+    }
+
+    pub(super) fn show_palette(&mut self, entries: Vec<Entry>, start: &str, hint: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let palette = cx.new(|cx| Palette::new(entries, start, hint, window, cx));
         let sub = cx.subscribe_in(&palette, window, |this, _, e: &PaletteEvent, window, cx| {
             this.close_palette(window, cx);
             match e {

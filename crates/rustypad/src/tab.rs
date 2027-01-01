@@ -19,6 +19,7 @@ use inal_ui::{Settings, Theme};
 use crate::block::{self, Erase};
 use crate::caret::Caret;
 use crate::document::{self, Encoding, Format, Loaded, Stamp};
+use crate::history;
 use crate::find::{self, Query, Replacement, Step};
 use crate::keys;
 use crate::language;
@@ -490,8 +491,16 @@ impl EditorTab {
     pub fn save_to(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Task<Result<SaveNote, String>> {
         let text = self.state.read(cx).text().clone();
         let format = self.format;
+        let history = Settings::get(cx).keep_history;
         let job = cx.background_executor().spawn(async move {
-            let done = document::save(&path, &text.to_string(), format);
+            let whole = text.to_string();
+            let before = history.then(|| Some((document::load(&path).ok()?.decoded.text, history::written_at(&path)?))).flatten();
+            let done = document::save(&path, &whole, format);
+            if history && done.is_ok()
+                && let Err(e) = history::keep(&history::dir(), &path, before, &whole, history::now())
+            {
+                log::warn!("keeping a version of {}: {e}", path.display());
+            }
             (path, text, done)
         });
         cx.spawn(async move |this, cx| {
@@ -600,6 +609,12 @@ impl EditorTab {
     /// The first text of a new tab.
     pub fn fill(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.apply(Edit { range: 0..0, text, select: 0..0 }, window, cx);
+    }
+
+    /// Another text in the place of this one; an undo brings it back.
+    pub fn replace_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let all = 0..self.state.read(cx).text().len();
+        self.apply(Edit { range: all, text, select: 0..0 }, window, cx);
     }
 
     pub fn run_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {

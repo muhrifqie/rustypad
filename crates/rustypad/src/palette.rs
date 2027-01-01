@@ -55,8 +55,8 @@ impl EventEmitter<PaletteEvent> for Palette {}
 
 impl Palette {
     /// `start` is already typed in.
-    pub fn new(entries: Vec<Entry>, start: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Ketik perintah, nama tab, atau :nomor baris").default_value(start.to_string()));
+    pub fn new(entries: Vec<Entry>, start: &str, hint: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(start.to_string()));
         input.update(cx, |i, cx| {
             i.focus(window, cx);
             i.set_selected_range(start.len()..start.len(), cx);

@@ -6413,6 +6413,7 @@ dependencies = [
  "regex",
  "rf-glass",
  "serde",
+ "similar",
  "toml 0.8.23",
  "unicode-width",
  "web-time",

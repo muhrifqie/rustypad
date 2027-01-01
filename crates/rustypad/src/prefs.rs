@@ -94,8 +94,8 @@ pub struct Prefs {
     /// The section that was clicked, until the page is scrolled by hand.
     picked: Option<usize>,
     gliding: bool,
-    /// "Kembalikan" was clicked once.
-    sure: Option<Task<()>>,
+    /// This button was clicked once; the second click does it.
+    sure: Option<(&'static str, Task<()>)>,
     clock: Clock,
     motions: HashMap<&'static str, Motion>,
     _subs: [Subscription; 3],
@@ -191,19 +191,28 @@ impl Prefs {
         }
     }
 
-    fn reset(&mut self, cx: &mut Context<Self>) {
-        if self.sure.take().is_some() {
-            Settings::update(cx, |s| *s = Settings::default());
+    fn twice(&mut self, id: &'static str, act: impl FnOnce(&mut Context<Self>), cx: &mut Context<Self>) {
+        if self.sure.take().is_some_and(|(was, _)| was == id) {
+            act(cx);
         } else {
-            self.sure = Some(cx.spawn(async move |this, cx| {
+            self.sure = Some((id, cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_secs(4)).await;
                 let _ = this.update(cx, |this, cx| {
                     this.sure = None;
                     cx.notify();
                 });
-            }));
+            })));
         }
         cx.notify();
+    }
+
+    fn twice_button(&self, id: &'static str, label: &'static str, act: fn(&mut Context<Self>), cx: &mut Context<Self>) -> AnyElement {
+        let p = *Theme::get(cx).palette();
+        let sure = self.sure.as_ref().is_some_and(|(was, _)| *was == id);
+        float::button(id, if sure { "Klik lagi untuk yakin" } else { label }, false, true, cx)
+            .when(sure, |d| d.border_color(p.danger).text_color(p.danger))
+            .on_click(cx.listener(move |this, _, _, cx| this.twice(id, act, cx)))
+            .into_any_element()
     }
 
     // ---- controls --------------------------------------------------------------------------------------------------
@@ -515,10 +524,9 @@ impl Prefs {
     }
 
     fn data_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = *Theme::get(cx).palette();
+        let keep = Settings::get(cx).keep_history;
         let dir = inal_ui::paths::data_dir();
         let shown = dir.display().to_string();
-        let sure = self.sure.is_some();
         vec![
             self.row("Folder data", shown, false, cx, |_, cx| {
                 // (a browser has no folder to open)
@@ -534,11 +542,14 @@ impl Prefs {
             self.row("Berkas pengaturan", "settings.toml, bisa diubah langsung di sini", false, cx, |_, cx| {
                 float::button("settings-file", "Buka di tab", false, true, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(EditFile))).into_any_element()
             }),
-            self.row("Kembalikan ke bawaan", "Semua pengaturan di halaman ini. Tab dan isi berkas tidak tersentuh", false, cx, |_, cx| {
-                float::button("reset", if sure { "Klik lagi untuk yakin" } else { "Kembalikan" }, false, true, cx)
-                    .when(sure, |d| d.border_color(p.danger).text_color(p.danger))
-                    .on_click(cx.listener(|this, _, _, cx| this.reset(cx)))
-                    .into_any_element()
+            self.row("Riwayat versi", "Tiap simpan menyimpan isi berkas, 50 versi terakhir. Buka dengan Ctrl+Alt+H", false, cx, |this, cx| {
+                this.switch("history", keep, |s| s.keep_history ^= true, cx)
+            }),
+            self.row("Hapus semua riwayat", "Versi lama dari semua berkas. Berkasnya sendiri tidak tersentuh", false, cx, |this, cx| {
+                this.twice_button("history-clear", "Hapus riwayat", clear_history, cx)
+            }),
+            self.row("Kembalikan ke bawaan", "Semua pengaturan di halaman ini. Tab dan isi berkas tidak tersentuh", false, cx, |this, cx| {
+                this.twice_button("reset", "Kembalikan", |cx| Settings::update(cx, |s| *s = Settings::default()), cx)
             }),
         ]
     }
@@ -691,6 +702,18 @@ impl Render for Prefs {
                     .children(sections),
             )
     }
+}
+
+fn clear_history(cx: &mut Context<Prefs>) {
+    cx.background_executor()
+        .spawn(async {
+            if let Err(e) = std::fs::remove_dir_all(crate::history::dir())
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("clearing the history: {e}");
+            }
+        })
+        .detach();
 }
 
 fn edge(p: &inal_ui::look::Palette) -> Hsla {

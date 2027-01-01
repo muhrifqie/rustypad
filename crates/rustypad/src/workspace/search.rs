@@ -14,7 +14,7 @@ use crate::find::{Query, Replacement, Step};
 use crate::find_panel::{FindEvent, FindPanel, Page, Search};
 use crate::folder::{self, Event, Job};
 use crate::font_panel::{FontClosed, FontPanel};
-use crate::results::{Results, ResultsEvent};
+use crate::results::{Results, ResultsEvent, Target};
 
 /// Replacing in many files, once the user agrees.
 pub(crate) struct FolderReplace {
@@ -133,10 +133,8 @@ impl Workspace {
         };
         let query = s.query.clone();
         let results = with.is_none().then(|| {
-            let results = cx.new(|_| Results::default());
+            let results = self.new_results(window, cx);
             results.update(cx, |r, cx| r.start(&s.text, &s.dir, cx));
-            let sub = cx.subscribe_in(&results, window, Self::on_results);
-            self.results = Some((results.clone(), sub));
             results
         });
         let lines = results.is_some();
@@ -205,6 +203,14 @@ impl Workspace {
         self.find.update(cx, |f, cx| f.set_folder_note(text, scanning, cx));
     }
 
+    pub(super) fn new_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Results> {
+        let results = cx.new(|_| Results::default());
+        let sub = cx.subscribe_in(&results, window, Self::on_results);
+        self.results = Some((results.clone(), sub));
+        cx.notify();
+        results
+    }
+
     fn on_results(&mut self, _: &Entity<Results>, e: &ResultsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match e {
             ResultsEvent::Closed => {
@@ -212,7 +218,12 @@ impl Workspace {
                 self.focus_editor(window, cx);
                 cx.notify();
             }
-            ResultsEvent::Open { path, line, range } => {
+            ResultsEvent::Open { target: Target::Tab(id), line, range } => {
+                if self.select(*id, window, cx) {
+                    self.show_range(*line, range.clone(), window, cx);
+                }
+            }
+            ResultsEvent::Open { target: Target::File(path), line, range } => {
                 let (path, line, range) = (path.clone(), *line, range.clone());
                 if self.show_open(&path, window, cx) {
                     return self.show_range(line, range, window, cx);
