@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use super::{PopupKind, Workspace};
 use crate::keys;
+use crate::notes::Status;
 use crate::palette::{Entry, Palette, PaletteEvent};
 use crate::text_tools::Tool;
 
@@ -33,6 +34,13 @@ impl Workspace {
         self.active_tab(cx).is_some_and(|t| t.read(cx).focus_handle(cx).is_focused(window))
     }
 
+    fn mark_lines(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab(cx).filter(|_| self.in_text(window, cx)) else { return };
+        if !tab.update(cx, |t, cx| t.mark_lines(status, window, cx)) {
+            self.toast("Tandai baris", "Tanda status hanya untuk teks biasa dan Markdown.", false, cx);
+        }
+    }
+
     pub(super) fn tool_actions(&self, d: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         d.on_action(cx.listener(|this, a: &keys::RunTool, window, cx| {
             if this.in_text(window, cx) {
@@ -45,6 +53,9 @@ impl Workspace {
                 this.toast("Komentar", "Jenis berkas ini tidak punya komentar per baris.", false, cx);
             }
         }))
+        .on_action(cx.listener(|this, _: &keys::MarkUsed, window, cx| this.mark_lines(Status::Used, window, cx)))
+        .on_action(cx.listener(|this, _: &keys::MarkDead, window, cx| this.mark_lines(Status::Dead, window, cx)))
+        .on_action(cx.listener(|this, _: &keys::MarkActive, window, cx| this.mark_lines(Status::Active, window, cx)))
         .on_action(cx.listener(|this, _: &keys::SelectNext, window, cx| {
             if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {
                 tab.update(cx, |t, cx| t.select_next(cx));
@@ -80,6 +91,9 @@ impl Workspace {
             action("Pilih kata yang sama berikutnya", "Edit", "alt-j", Box::new(keys::SelectNext)),
             action("Pilih semua kata yang sama", "Edit", "ctrl-shift-l", Box::new(keys::SelectSame)),
             action("Komentar / batal komentar", "Edit", "ctrl-/", Box::new(keys::ToggleComment)),
+            action("Tandai digunakan", "Edit", "ctrl-1", Box::new(keys::MarkUsed)),
+            action("Tandai mati", "Edit", "ctrl-2", Box::new(keys::MarkDead)),
+            action("Tandai aktif", "Edit", "ctrl-3", Box::new(keys::MarkActive)),
             action("Ke baris…", "Cari", "ctrl-g", Box::new(keys::GoToLine)),
             action("Cari…", "Cari", "ctrl-f", Box::new(Search)),
             action("Ganti…", "Cari", "ctrl-h", Box::new(Replace)),

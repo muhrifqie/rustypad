@@ -1,5 +1,6 @@
 //! One open file: the editor, what the file looked like on disk, and what is searched for in it.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,7 +20,7 @@ use crate::document::{self, Encoding, Format, Loaded, Stamp};
 use crate::find::{self, Query, Replacement, Step};
 use crate::keys;
 use crate::language;
-use crate::notes;
+use crate::notes::{self, Counts, Kind, Note, Status};
 use crate::state::SavedTab;
 use crate::text_tools::{self, Edit, Tool};
 
@@ -53,6 +54,7 @@ pub struct EditorTab {
     /// The comments in text that has no highlighter.
     notes: TextDecorationCollection,
     notes_task: Option<Task<()>>,
+    counts: Counts,
     _subs: Vec<Subscription>,
 }
 
@@ -211,6 +213,7 @@ impl EditorTab {
             search: TabSearch { query: None, hits: Vec::new(), at: None, marks, here: None, here_mark, ruler, shown: false, then: None, task: None },
             notes,
             notes_task: None,
+            counts: Counts::default(),
             _subs: subs,
         };
         this.mark_notes(cx);
@@ -435,29 +438,115 @@ impl EditorTab {
 
     // ---- comments in plain text ------------------------------------------------------------------------------------
 
-    fn mark_notes(&mut self, cx: &mut Context<Self>) {
+    /// The sign that starts a comment here, where no highlighter knows it.
+    fn note_sign(&self) -> Option<&'static str> {
         let language = self.language();
-        let sign = language::comment(language, self.path.as_deref()).filter(|_| matches!(language, "text" | "markdown"));
-        let Some(sign) = sign else {
-            self.notes_task = None;
+        language::comment(language, self.path.as_deref()).filter(|_| matches!(language, "text" | "markdown")).map(str::trim_end)
+    }
+
+    fn mark_notes(&mut self, cx: &mut Context<Self>) {
+        self.notes_task = None;
+        let Some(sign) = self.note_sign() else {
+            self.counts = Counts::default();
             return self.notes.set(Vec::new(), cx);
         };
         let text = self.state.read(cx).text().clone();
         if text.len() <= BIG {
-            return self.show_notes(notes::find(&text.to_string(), sign, MARKS_MAX), cx);
+            return self.show_notes(notes::scan(&text.to_string(), sign, MARKS_MAX), cx);
         }
         self.notes_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(250)).await;
-            let found = cx.background_executor().spawn(async move { notes::find(&text.to_string(), sign, MARKS_MAX) }).await;
+            let found = cx.background_executor().spawn(async move { notes::scan(&text.to_string(), sign, MARKS_MAX) }).await;
             let _ = this.update(cx, |this, cx| this.show_notes(found, cx));
         }));
     }
 
-    /// Green and slanted, as Notepad++ has comments.
-    fn show_notes(&mut self, found: Vec<Range<usize>>, cx: &mut Context<Self>) {
-        let color = if Theme::get(cx).palette().dark { rgb(0x7ec98f) } else { rgb(0x1a7f37) };
-        let style = HighlightStyle { color: Some(color.into()), font_style: Some(FontStyle::Italic), ..Default::default() };
-        self.notes.set(found.into_iter().map(|r| TextDecoration::new(r, style)).collect(), cx);
+    /// A comment is green and slanted, as in Notepad++; one that names a status colours its line.
+    fn show_notes(&mut self, (found, counts): (Vec<Note>, Counts), cx: &mut Context<Self>) {
+        let dark = Theme::get(cx).palette().dark;
+        let slanted = |color: Hsla| HighlightStyle { color: Some(color), font_style: Some(FontStyle::Italic), ..Default::default() };
+        let plain = slanted(if dark { rgb(0x7ec98f) } else { rgb(0x1a7f37) }.into());
+        let mut marks = Vec::with_capacity(found.len() * 2);
+        for Note { entry, comment, status } in found {
+            let Some(status) = status else {
+                marks.push(TextDecoration::new(comment, plain));
+                continue;
+            };
+            let color = status_color(status, dark);
+            let tint = Hsla { a: if dark { 0.20 } else { 0.13 }, ..color };
+            marks.push(TextDecoration::new(comment, HighlightStyle { background_color: Some(tint), ..slanted(color) }));
+            let line = match status {
+                Status::Used => HighlightStyle {
+                    color: Some(color),
+                    strikethrough: Some(StrikethroughStyle { thickness: px(1.), color: Some(color) }),
+                    ..Default::default()
+                },
+                Status::Dead => HighlightStyle { color: Some(color), ..Default::default() },
+                Status::Active => continue,
+            };
+            marks.push(TextDecoration::new(entry, line));
+        }
+        self.notes.set(marks, cx);
+        if self.counts != counts {
+            self.counts = counts;
+            cx.notify();
+        }
+    }
+
+    pub fn counts(&self) -> Counts {
+        self.counts
+    }
+
+    /// Goes to the next line of this kind.
+    pub fn next_line(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sign) = self.note_sign() else { return };
+        let (text, selection) = self.text_and_selection(cx);
+        let from = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
+        if let Some(at) = notes::next(&text, sign, from, kind) {
+            self.place_caret(at, cx);
+        }
+        self.state.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    /// Gives every selected line this status, or takes it out when they all have it. False when the file's language has
+    /// no such comments.
+    pub fn mark_lines(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(sign) = self.note_sign() else { return false };
+        let (text, selections) = {
+            let s = self.state.read(cx);
+            (s.text().clone(), s.selections())
+        };
+        let row_of = |at: usize| text.offset_to_point(at).row;
+        let mut rows = BTreeSet::new();
+        for (r, _) in &selections {
+            // a selection that ends at a line's start does not take that line
+            let (first, last) = (row_of(r.start), row_of(r.end));
+            let last = if last > first && r.end == text.line_start_offset(last) { last - 1 } else { last };
+            rows.extend(first..=last);
+        }
+        rows.retain(|row| matches!(notes::kind(&text.slice_line(*row).to_string(), sign), Kind::Open | Kind::Marked(_)));
+        let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else { return true };
+        let has = |row: &usize| notes::kind(&text.slice_line(*row).to_string(), sign) == Kind::Marked(status);
+        let to = (!rows.iter().all(has)).then_some(status);
+        let lines: Vec<String> = (first..=last)
+            .map(|row| {
+                let line = text.slice_line(row).to_string();
+                if rows.contains(&row) { notes::with_status(&line, sign, to) } else { line }
+            })
+            .collect();
+        let range = text.line_start_offset(first)..text.line_end_offset(last);
+        self.apply(Edit { range: range.clone(), text: lines.join("\n"), select: range.start..range.start }, window, cx);
+        // the carets stay where they were in their lines
+        self.state.update(cx, |s, cx| {
+            let place = |at: usize| {
+                let row = row_of(at);
+                let start = s.text().line_start_offset(row);
+                (start + at - text.line_start_offset(row)).min(s.text().line_end_offset(row))
+            };
+            let back = selections.iter().map(|(r, reversed)| (place(r.start)..place(r.end), *reversed)).collect();
+            s.set_selections(back, cx);
+        });
+        true
     }
 
     // ---- block of columns ------------------------------------------------------------------------------------------
@@ -688,6 +777,19 @@ impl EditorTab {
         }
         n
     }
+}
+
+/// What each status looks like in the text and in the status bar.
+pub fn status_color(status: Status, dark: bool) -> Hsla {
+    let color = match (status, dark) {
+        (Status::Used, true) => 0x8b929c,
+        (Status::Used, false) => 0x7a828c,
+        (Status::Dead, true) => 0xff7b72,
+        (Status::Dead, false) => 0xc62828,
+        (Status::Active, true) => 0x56d364,
+        (Status::Active, false) => 0x1a7f37,
+    };
+    rgb(color).into()
 }
 
 fn word_at(text: &str, at: usize) -> Range<usize> {

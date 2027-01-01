@@ -549,3 +549,24 @@ fn alt_and_the_mouse_select_a_block_where_the_pointer_is(cx: &mut TestAppContext
     cx.simulate_input("+");
     assert_eq!(text(&ws, cx), "+awdadaw\nd+a\n\nawd  ok");
 }
+
+#[gpui::test]
+fn lines_are_marked_and_counted(cx: &mut TestAppContext) {
+    let dir = temp_dir("marks");
+    let file = write(&dir.join("a.txt"), b"// akun\na@b.c|satu\na@b.c|dua //punya Budi\n\na@b.c|tiga");
+    let (ws, cx) = start(vec![file], cx);
+    let counts = |cx: &VisualTestContext| active(&ws, cx).read_with(cx, |t, _| (t.counts().marked, t.counts().open));
+    assert_eq!(counts(cx), ([0, 0, 0], 3));
+    cx.simulate_keystrokes("down right ctrl-1");
+    assert_eq!(text(&ws, cx), "// akun\na@b.c|satu //digunakan\na@b.c|dua //punya Budi\n\na@b.c|tiga");
+    assert_eq!(counts(cx), ([1, 0, 0], 2));
+    // the caret stayed; another status takes the first one's place, and all lines but headings and blanks get it
+    cx.simulate_keystrokes("ctrl-a ctrl-2");
+    assert_eq!(text(&ws, cx), "// akun\na@b.c|satu //mati\na@b.c|dua //punya Budi, mati\n\na@b.c|tiga //mati");
+    assert_eq!(counts(cx), ([0, 3, 0], 0));
+    // once more takes it out
+    cx.simulate_keystrokes("ctrl-2");
+    assert_eq!(text(&ws, cx), "// akun\na@b.c|satu\na@b.c|dua //punya Budi\n\na@b.c|tiga");
+    cx.simulate_keystrokes("ctrl-z ctrl-z ctrl-z");
+    assert_eq!(text(&ws, cx), "// akun\na@b.c|satu\na@b.c|dua //punya Budi\n\na@b.c|tiga");
+}

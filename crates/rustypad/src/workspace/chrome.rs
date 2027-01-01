@@ -18,6 +18,8 @@ use crate::keys;
 use crate::language;
 use crate::menu::{Entries as _, menu_entry};
 use crate::motion::{Enter, enter};
+use crate::notes::{Kind, Status};
+use crate::tab::status_color;
 use crate::text_tools::Tool;
 
 const TITLE_LEFT_PAD: f32 = 12.;
@@ -135,7 +137,10 @@ impl Workspace {
                     .entry("Pilih kata yang sama berikutnya", Box::new(keys::SelectNext), &editor)
                     .entry("Pilih semua kata yang sama", Box::new(keys::SelectSame), &editor)
                     .separator()
-                    .entry("Komentar / batal komentar", Box::new(keys::ToggleComment), &editor),
+                    .entry("Komentar / batal komentar", Box::new(keys::ToggleComment), &editor)
+                    .entry("Tandai digunakan", Box::new(keys::MarkUsed), &editor)
+                    .entry("Tandai mati", Box::new(keys::MarkDead), &editor)
+                    .entry("Tandai aktif", Box::new(keys::MarkActive), &editor),
                 PopupKind::Text(_) => m
                     .entry("Urungkan", Box::new(Undo), &editor)
                     .entry("Ulangi", Box::new(Redo), &editor)
@@ -144,7 +149,11 @@ impl Workspace {
                     .entry("Salin", Box::new(Copy), &editor)
                     .entry("Tempel", Box::new(Paste), &editor)
                     .separator()
-                    .entry("Pilih semua", Box::new(SelectAll), &editor),
+                    .entry("Pilih semua", Box::new(SelectAll), &editor)
+                    .separator()
+                    .entry("Tandai digunakan", Box::new(keys::MarkUsed), &editor)
+                    .entry("Tandai mati", Box::new(keys::MarkDead), &editor)
+                    .entry("Tandai aktif", Box::new(keys::MarkActive), &editor),
                 PopupKind::Find => m
                     .entry("Cari…", Box::new(Search), &editor)
                     .entry("Ganti…", Box::new(Replace), &editor)
@@ -448,6 +457,8 @@ impl Workspace {
             .child(button("zoom-in", IconName::ZoomIn, "Perbesar teks", Some("ctrl-+"), Box::new(keys::ZoomIn)))
             .child(button("zoom-out", IconName::ZoomOut, "Perkecil teks", Some("ctrl--"), Box::new(keys::ZoomOut)))
             .child(line())
+            .child(button("mark", IconName::CircleCheck, "Tandai digunakan", Some("ctrl-1"), Box::new(keys::MarkUsed)))
+            .child(line())
             .child(button("wrap", IconName::TextWrap, "Bungkus kata", Some("alt-z"), Box::new(keys::ToggleWrap)).active(wrap))
             .child(button("spaces", IconName::Pilcrow, "Tampilkan spasi", None, Box::new(keys::ToggleSpaces)).active(spaces))
             .child(button("numbers", IconName::ListOrdered, "Nomor baris", None, Box::new(keys::ToggleNumbers)).active(numbers))
@@ -506,6 +517,7 @@ impl Workspace {
         let size = format!("{} byte", dots(text.len()));
         let lines = format!("{} baris", dots(text.lines_len()));
         let place = format!("Baris {}, Kolom {}", dots(at.line as usize + 1), dots(at.character as usize + 1));
+        let counts = tab.counts();
         let (format, font_size) = (tab.format(), Settings::get(cx).font_size);
         let eol = EOLS.iter().find(|(e, _)| *e == format.eol).map_or("", |(_, l)| *l);
 
@@ -529,12 +541,30 @@ impl Workspace {
                 )
                 .children(self.popup_under(kind, true, cx))
         };
+        // what the lines are marked as; a click goes to the next such line
+        let marks = (counts.marked != [0; 3]).then(|| {
+            let marked = Status::ALL.into_iter().map(|s| (Kind::Marked(s), counts.marked[s as usize], s.word(), status_color(s, p.dark)));
+            let all = marked.chain([(Kind::Open, counts.open, "tanpa tanda", p.text_secondary)]).filter(|(_, n, ..)| *n > 0);
+            div().flex().min_w_0().h_full().items_center().overflow_hidden().child(line()).children(all.enumerate().map(|(i, (kind, n, word, color))| {
+                button("status-mark")
+                    .id(("status-mark", i))
+                    .gap(ui(6.))
+                    .child(div().size(ui(7.)).flex_none().rounded_full().bg(color))
+                    .child(format!("{} {word}", dots(n)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(tab) = this.active_tab(cx) {
+                            tab.update(cx, |t, cx| t.next_line(kind, window, cx));
+                        }
+                    }))
+            }))
+        });
         bar.child(dropping("status-language", PopupKind::StatusLanguage, kind, cx))
             .when(self.backup_failed, |d| d.child(line()).child(cell().text_color(p.danger).child("Cadangan otomatis gagal")))
             .child(line())
             .child(cell().child(size))
             .child(line())
             .child(cell().child(lines))
+            .children(marks)
             .child(div().flex_1().min_w_0())
             .when_some(selected, |d, s| d.child(cell().text_color(p.accent).child(s)).child(line()))
             .child(cell().child(place))
