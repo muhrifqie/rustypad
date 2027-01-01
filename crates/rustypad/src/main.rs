@@ -28,6 +28,7 @@ mod guide;
 mod palette;
 mod prefs;
 mod results;
+mod scroll;
 mod session;
 mod state;
 mod tab;
@@ -209,6 +210,7 @@ fn open_main_window(files: Vec<PathBuf>, requests: UnboundedReceiver<Vec<PathBuf
         window_background: inal_ui::Theme::get(cx).look.material,
         ..base
     };
+    scroll::take_over();
     let opening = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| {
             let mut ws = workspace::Workspace::new(files, session, window, cx);

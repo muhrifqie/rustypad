@@ -520,7 +520,16 @@ impl Prefs {
             ("same", "Sorot kata yang sama", "Saat kata dipilih, kata yang sama ikut ditandai. Juga pasangan kurung", s.highlight_same, |s| s.highlight_same ^= true),
             ("close", "Tutup kurung otomatis", "Ketik ( langsung dapat ). Berlaku untuk tab yang dibuka setelah ini", s.auto_close, |s| s.auto_close ^= true),
         ];
-        rows.into_iter().map(|(id, label, hint, on, flip)| self.row(label, hint, false, cx, |this, cx| this.switch(id, on, flip, cx))).collect()
+        let mut all = vec![
+            self.row("Gulir halus", "Roda mouse meluncur, di teks, tabel, dan daftar. Ikut mati kalau Animasi mati", false, cx, |this, cx| {
+                this.segments("scroll-smooth", 88., &crate::scroll::SMOOTHNESS, |v, s| s.scroll_smooth == *v, |s, v| s.scroll_smooth = v, cx)
+            }),
+            self.row("Kecepatan gulir", "1x mengikuti setelan mouse di Windows", false, cx, |this, cx| {
+                this.segments("scroll-speed", 56., &crate::scroll::SPEEDS, |v, s| s.scroll_speed == *v, |s, v| s.scroll_speed = v, cx)
+            }),
+        ];
+        all.extend(rows.into_iter().map(|(id, label, hint, on, flip)| self.row(label, hint, false, cx, |this, cx| this.switch(id, on, flip, cx))));
+        all
     }
 
     fn data_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {

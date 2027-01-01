@@ -51,6 +51,10 @@ pub struct Settings {
     pub auto_close: bool,
     /// Every save keeps what the file held.
     pub keep_history: bool,
+    /// Seconds a turn of the wheel takes to settle; 0 jumps at once.
+    pub scroll_smooth: f32,
+    /// How far a turn of the wheel goes: 1 is the system's own distance.
+    pub scroll_speed: f32,
     /// The interface's size: 1 is normal, 0 follows `font_size`.
     pub ui_scale: f32,
 }
@@ -84,6 +88,8 @@ impl Default for Settings {
             highlight_same: true,
             auto_close: true,
             keep_history: true,
+            scroll_smooth: 0.11,
+            scroll_speed: 1.0,
             ui_scale: 1.0,
         }
     }
@@ -123,6 +129,8 @@ impl Settings {
         self.font_size = fix(self.font_size, 6.0, 72.0, d.font_size);
         self.line_height = fix(self.line_height, 0.8, 3.0, d.line_height);
         self.terminal_opacity = fix(self.terminal_opacity, 0.0, 1.0, d.terminal_opacity);
+        self.scroll_smooth = fix(self.scroll_smooth, 0.0, 0.5, d.scroll_smooth);
+        self.scroll_speed = fix(self.scroll_speed, 0.25, 5.0, d.scroll_speed);
         self.tint = self.tint.clamp(-1, 100);
         if self.accent_color().is_none() {
             self.accent.clear();

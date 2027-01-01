@@ -41,6 +41,7 @@ gpui-kit = { workspace = true, features = ["syntect"] }
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
+gpui_platform_windows = "0.3.0"
 rf-glass = { workspace = true, optional = true }
 
 [dev-dependencies]

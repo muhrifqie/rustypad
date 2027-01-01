@@ -85,6 +85,7 @@ pub struct Workspace {
     pub(crate) popup: Option<Popup>,
     /// What the taskbar shows.
     window_title: String,
+    scroller: crate::scroll::Scroller,
     pub(crate) toasts: Vec<Toast>,
     next_toast: u64,
     next_untitled: usize,
@@ -160,6 +161,7 @@ impl Workspace {
             question: None,
             popup: None,
             window_title: String::new(),
+            scroller: Default::default(),
             toasts: Vec::new(),
             next_toast: 1,
             next_untitled: 2,
@@ -1216,6 +1218,7 @@ impl Render for Workspace {
                     this.open_paths(d.paths().to_vec(), window, cx);
                 }
             }))
+            .child(self.scroller.layer())
             .child(title_bar)
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(self.panes.clone()))
