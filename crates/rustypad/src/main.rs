@@ -3,6 +3,7 @@
 //! RustyPad: a text editor built with GPUI, in the look of the rustyfiles family.
 
 mod accounts;
+mod api;
 mod block;
 mod calc;
 mod caret;

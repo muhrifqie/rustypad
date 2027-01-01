@@ -42,8 +42,8 @@ enum Raw {
 }
 
 fn settings_body(s: &Settings) -> String {
-    // (how large things are belongs to the screen, not to the person)
-    serde_json::to_string(&Settings { ui_scale: 1., ..s.clone() }).unwrap_or_default()
+    // (how large things are belongs to the screen, and the API to the computer, not to the person)
+    serde_json::to_string(&Settings { ui_scale: 1., api: false, api_port: Settings::default().api_port, ..s.clone() }).unwrap_or_default()
 }
 
 impl Workspace {
@@ -309,7 +309,7 @@ impl Workspace {
             }
             Change::New(item) | Change::Replace { item, .. } if item.id == SETTINGS => {
                 let Ok(new) = serde_json::from_str::<Settings>(&item.body) else { return true };
-                Settings::update(cx, |s| *s = Settings { ui_scale: s.ui_scale, ..new });
+                Settings::update(cx, |s| *s = Settings { ui_scale: s.ui_scale, api: s.api, api_port: s.api_port, ..new });
                 true
             }
             Change::New(item) => {

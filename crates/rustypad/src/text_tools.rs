@@ -205,7 +205,7 @@ fn floor_boundary(text: &str, at: usize) -> usize {
 }
 
 /// Builds the edit without the parts that `new` shares with the old text.
-fn replace(text: &str, range: Range<usize>, mut new: String, select: Range<usize>) -> Option<Edit> {
+pub fn replace(text: &str, range: Range<usize>, mut new: String, select: Range<usize>) -> Option<Edit> {
     let old = &text[range.clone()];
     if old == new {
         return None;

@@ -17,6 +17,7 @@ use inal_ui::widgets::{icon_button, kbd_hint};
 use inal_ui::{Settings, TEXT, Theme, ui};
 
 use crate::workspace::{BACKDROPS, THEMES, UI_SCALES};
+use crate::api::Api;
 use crate::update::Update;
 use crate::{float, keys};
 
@@ -28,11 +29,12 @@ const NAV_FROM: f32 = 820.;
 const ROW_FROM: f32 = 620.;
 const PILL: Spring = Spring::critical(38.);
 
-const SECTIONS: [(&str, IconName); 5] = [
+const SECTIONS: [(&str, IconName); 6] = [
     ("Tampilan", IconName::Palette),
     ("Teks", IconName::ALargeSmall),
     ("Editor", IconName::TextWrap),
     ("Data", IconName::FolderOpen),
+    ("API", IconName::SquareTerminal),
     ("Bantuan", IconName::Keyboard),
 ];
 const ANIMATIONS: [(&str, &str); 4] = [("inherit", "RustyFiles"), ("system", "Windows"), ("on", "Nyala"), ("off", "Mati")];
@@ -584,6 +586,36 @@ impl Prefs {
         ]
     }
 
+    fn api_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on = Settings::get(cx).api;
+        let state = cx.try_global::<Api>().cloned().unwrap_or_default();
+        let hint: SharedString = match &state {
+            Api::Failed(why) => why.clone().into(),
+            _ if cfg!(target_family = "wasm") => "Hanya ada di aplikasi Windows".into(),
+            _ => "Bot dan skrip di PC ini bisa membaca dan mengubah tab. Yang punya token bisa melihat semua isinya".into(),
+        };
+        let mut all = vec![self.row("API lokal", hint, false, cx, |this, cx| this.switch("api", on, |s| s.api ^= true, cx))];
+        let copy = |id: &'static str, text: String, said: &'static str, cx: &App| {
+            float::button(id, "Salin", false, true, cx).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                crate::notice::say(said, crate::sound::Tone::Copy, cx);
+            })
+        };
+        if let Api::On { url, token } = state {
+            let example = format!("Invoke-RestMethod {url}/tab -Headers @{{ Authorization = 'Bearer {token}' }}");
+            all.push(self.row("Alamat", url.clone(), false, cx, |_, cx| copy("api-url", url, "Alamat disalin", cx).into_any_element()));
+            all.push(self.row("Token", "Juga ada di api.json di folder data. Ganti kalau pernah terlihat orang lain", false, cx, |this, cx| {
+                let renew = this.act("api-renew", "Ganti", Box::new(keys::RenewApiToken), cx);
+                div().flex().gap(ui(8.)).child(renew).child(copy("api-token", token, "Token disalin", cx)).into_any_element()
+            }));
+            all.push(self.row("Contoh perintah", "PowerShell: daftar semua tab, sudah berisi token", false, cx, |_, cx| copy("api-example", example, "Contoh disalin", cx).into_any_element()));
+        }
+        all.push(self.row("Panduan API", "Semua alamat dan contoh untuk Python, Node, dan PowerShell", false, cx, |_, cx| {
+            float::button("api-guide", "Buka panduan", false, true, cx).on_click(|_, _, cx| cx.open_url("https://github.com/muhrifqie/rustypad/blob/main/docs/api.md")).into_any_element()
+        }));
+        all
+    }
+
     fn help_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let with = |keys: &'static str, button: AnyElement| div().flex().items_center().gap(ui(10.)).child(kbd_hint(keys).flex_none()).child(button).into_any_element();
         vec![
@@ -675,7 +707,7 @@ impl Render for Prefs {
         }
         let here = self.here();
         let nav = (self.width.get() >= ui(NAV_FROM)).then(|| self.render_nav(here, cx));
-        let cards = [self.look(window, cx), self.type_rows(cx), self.editor_rows(cx), self.data_rows(cx), self.help_rows(cx)];
+        let cards = [self.look(window, cx), self.type_rows(cx), self.editor_rows(cx), self.data_rows(cx), self.api_rows(cx), self.help_rows(cx)];
         let sections = cards.into_iter().zip(SECTIONS).enumerate().map(|(i, (rows, (title, glyph)))| {
             div().w_full().flex().flex_none().justify_center().px(ui(20.)).when(i == 0, |d| d.pt(ui(14.))).pb(ui(if i + 1 == SECTIONS.len() { 28. } else { 8. })).child(
                 div()

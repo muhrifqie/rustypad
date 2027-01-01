@@ -67,6 +67,9 @@ pub struct Settings {
     pub auto_reload: bool,
     /// GitHub is asked for a newer version now and then.
     pub check_updates: bool,
+    /// Programs on this computer may use the tabs, over HTTP at `api_port`.
+    pub api: bool,
+    pub api_port: u16,
     /// The interface's size: 1 is normal, 0 follows `font_size`.
     pub ui_scale: f32,
 }
@@ -108,6 +111,8 @@ impl Default for Settings {
             auto_save: false,
             auto_reload: true,
             check_updates: true,
+            api: false,
+            api_port: 47800,
             ui_scale: 1.0,
         }
     }

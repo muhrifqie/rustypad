@@ -817,6 +817,19 @@ impl EditorTab {
         self.changed(window, cx);
     }
 
+    /// An edit the user did not make: the caret stays at its text.
+    #[cfg(windows)]
+    pub fn edit_from_outside(&mut self, range: Range<usize>, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let moved = |at: usize| match at {
+            at if at <= range.start => at,
+            at if at >= range.end => at - range.len() + text.len(),
+            _ => range.start + text.len(),
+        };
+        let old = self.state.read(cx).selected_range();
+        let select = moved(old.start)..moved(old.end);
+        self.apply(Edit { range, text, select }, window, cx);
+    }
+
     /// The first text of a new tab.
     pub fn fill(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.apply(Edit { range: 0..0, text, select: 0..0 }, window, cx);

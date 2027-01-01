@@ -91,6 +91,12 @@ impl Workspace {
             }
         }))
         .on_action(cx.listener(|this, _: &keys::Print, _, cx| this.print(cx)))
+        .on_action(cx.listener(|this, _: &keys::RenewApiToken, window, cx| {
+            #[cfg(windows)]
+            this.renew_api_token(window, cx);
+            #[cfg(not(windows))]
+            let _ = (this, window, cx);
+        }))
         .on_action(cx.listener(|this, _: &keys::CheckUpdate, window, cx| this.step_update(window, cx)))
         .on_action(cx.listener(|this, _: &keys::ToggleBookmark, window, cx| {
             if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {

@@ -17,7 +17,7 @@ actions!(
         ShowHistory, CompareWith, FindDoubles, Share, TakeAccount,
         QuickJump, ClipHistory, QuickTexts, KeepQuick, ToggleSidebar, ToggleFocus, ToggleOnTop, TogglePreview, ToggleVeil, ToggleLock,
         ToggleMinimap, InsertDate, TextStats, DuplicateTab, ShowAccount,
-        ToggleCheck, MakePassword, Print, CheckUpdate
+        ToggleCheck, MakePassword, Print, CheckUpdate, RenewApiToken
     ]
 );
 

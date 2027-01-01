@@ -1,6 +1,8 @@
 //! The window: title bar, tabs, status bar, and everything that touches files. Nothing here waits for the disk on the UI
 //! thread.
 
+#[cfg(windows)]
+mod api;
 mod chrome;
 mod extras;
 mod hints;
@@ -124,6 +126,11 @@ pub struct Workspace {
     account: Option<(Entity<crate::account_popup::AccountPopup>, Subscription)>,
     sync: sync::Sync,
     hints: hints::Hints,
+    /// The local API while it is on, and the port the settings want it at.
+    #[cfg(windows)]
+    api: Option<(crate::api::Server, Task<()>)>,
+    #[cfg(windows)]
+    api_port: Option<u16>,
     /// Takes the printed page away again.
     printed: Option<Task<()>>,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
@@ -212,6 +219,10 @@ impl Workspace {
             account: None,
             sync: Default::default(),
             hints: Default::default(),
+            #[cfg(windows)]
+            api: None,
+            #[cfg(windows)]
+            api_port: None,
             printed: None,
             compares: Vec::new(),
             sidebar: None,
@@ -235,6 +246,8 @@ impl Workspace {
         }
         this.watch_files(window, cx);
         this.start_updates(window, cx);
+        #[cfg(windows)]
+        this.start_api(window, cx);
         this.start_sync(window, cx);
         this
     }

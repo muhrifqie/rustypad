@@ -26,11 +26,15 @@ fn start<'a>(files: Vec<PathBuf>, cx: &'a mut TestAppContext) -> (Entity<Workspa
     start_in(temp_dir(&format!("data-{}", RUNS.fetch_add(1, Ordering::Relaxed))), files, cx)
 }
 
-/// `data`: where the last run left its tabs.
-fn start_in<'a>(data: PathBuf, files: Vec<PathBuf>, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+pub fn own_config() {
     static CONFIG: Once = Once::new();
     // SAFETY: set once, before any test reads it
     CONFIG.call_once(|| unsafe { std::env::set_var("RUSTYPAD_CONFIG_DIR", temp_dir("config")) });
+}
+
+/// `data`: where the last run left its tabs.
+fn start_in<'a>(data: PathBuf, files: Vec<PathBuf>, cx: &'a mut TestAppContext) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    own_config();
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -81,6 +85,37 @@ fn open_edit_save_keeps_the_format(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!dirty(&ws, cx));
     assert_eq!(std::fs::read(&file).unwrap(), b"Xcaf\xE9\r\ndua\r\n");
+}
+
+#[gpui::test]
+fn programs_use_the_tabs(cx: &mut TestAppContext) {
+    use serde_json::{Value, json};
+    let (ws, cx) = start(vec![], cx);
+    let call = |method: &str, path: &str, body: Value, cx: &mut VisualTestContext| {
+        let call = crate::api::Call { method: method.into(), path: path.split('/').map(Into::into).collect(), body };
+        let reply = cx.update(|window, cx| ws.update(cx, |ws, cx| ws.answer(&call, window, cx)));
+        cx.run_until_parked();
+        (reply.status, reply.body)
+    };
+    let first = active(&ws, cx);
+    first.update_in(cx, |t, window, cx| t.insert("catatan", window, cx));
+    let (status, made) = call("POST", "tab", json!({ "nama": "Stok", "teks": "b@contoh.com|1\r\na@contoh.com|2" }), cx);
+    assert_eq!((status, made["nama"].as_str(), made["aktif"].as_bool()), (200, Some("Stok"), Some(false)));
+    assert!(active(&ws, cx) == first);
+    let (_, taken) = call("POST", "akun/Stok/ambil", Value::Null, cx);
+    assert_eq!((taken["akun"][0]["teks"].as_str(), taken["sisa"].as_u64()), (Some("b@contoh.com|1"), Some(1)));
+    assert_eq!(call("POST", "tab/Stok/alat", json!({ "alat": "urutkan" }), cx).0, 200);
+    assert_eq!(call("POST", "tab/Stok/tambah", json!({ "teks": "c@contoh.com|3" }), cx).0, 200);
+    let stock = made["id"].to_string();
+    assert_eq!(call("GET", &format!("tab/{stock}"), Value::Null, cx).1["teks"], "a@contoh.com|2\nb@contoh.com|1 //digunakan\nc@contoh.com|3");
+    // the caret of whoever types stays at its place
+    first.update(cx, |t, cx| t.place_caret(3, cx));
+    call("PUT", "tab/aktif", json!({ "teks": "baru: catatan" }), cx);
+    assert_eq!(first.read_with(cx, |t, cx| t.state.read(cx).cursor()), 9);
+    first.update(cx, |t, cx| t.set_locked(true, cx));
+    assert_eq!(call("PUT", "tab/aktif", json!({ "teks": "x" }), cx).0, 423);
+    assert_eq!(call("GET", "tab/Tidak ada", Value::Null, cx).0, 404);
+    assert_eq!(call("POST", "akun/Stok/ambil", json!({ "jumlah": 0 }), cx).0, 400);
 }
 
 #[gpui::test]

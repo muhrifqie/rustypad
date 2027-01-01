@@ -34,6 +34,7 @@ Since 0.4.0, new versions are announced in the status bar and installed with one
 - **Table mode.** Text separated by `|`, tab, `;`, `,` or `:` shows as a table with copyable columns.
 - **Sums in the text.** Write `coffee 2 x 15.000` and press F9 to get `= 30.000` behind it. Numbers are Indonesian: dots for thousands, a comma for decimals.
 - **Checklists, printing and random passwords.**
+- **Local API.** Scripts on the same PC can read and change tabs, take the next account from a list, or run the text tools over HTTP. Off by default and protected by a token. See the [guide](docs/api.md) (in Indonesian).
 - **Covered passwords.** Ctrl+Alt+X hides passwords on screen, for example while sharing it. They can still be copied.
 - **Live Markdown preview** beside the text.
 - **Find, replace and filter** with regex, in one file or a whole folder.

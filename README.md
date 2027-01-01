@@ -49,6 +49,10 @@ Teks berpemisah `|`, tab, `;`, `,`, atau `:` tampil sebagai tabel. Salin satu ko
 
 Tulis `kopi 2 x 15.000` lalu tekan F9, hasilnya ditulis di belakangnya: `= 30.000`. Persen juga bisa: `Rp1.500.000 - 10%`. Pilih beberapa baris berakhiran angka untuk melihat jumlahnya.
 
+### API lokal untuk bot dan skrip
+
+Skrip di PC yang sama bisa mengambil akun berikutnya dari daftar, mengurutkan teks, atau menambah baris ke tab. Mati sampai dinyalakan, dan butuh token. Lihat [panduan API](docs/api.md).
+
 ### Mode sensor
 
 Ctrl+Alt+X menutup password di layar, misalnya saat berbagi layar. Isinya tetap bisa disalin.
