@@ -88,12 +88,16 @@ fn main() {
         })
         .detach();
 
-        open_main_window(files, cx);
-        cx.activate(true);
+        // the dev preview (tools/preview) shows this window elsewhere: it must not take the keyboard from what is in use
+        let front = !cfg!(debug_assertions) || std::env::var_os("RUSTYPAD_BACKGROUND").is_none();
+        open_main_window(files, front, cx);
+        if front {
+            cx.activate(true);
+        }
     });
 }
 
-fn open_main_window(files: Vec<PathBuf>, cx: &mut App) {
+fn open_main_window(files: Vec<PathBuf>, front: bool, cx: &mut App) {
     let saved = state::State::load();
     let screens: Vec<state::Rect> = cx
         .displays()
@@ -118,6 +122,7 @@ fn open_main_window(files: Vec<PathBuf>, cx: &mut App) {
         window_min_size: Some(size(px(state::MIN_WIDTH), px(state::MIN_HEIGHT))),
         titlebar: base.titlebar.map(|t| TitlebarOptions { title: Some("RustyPad".into()), ..t }),
         window_background: inal_ui::Theme::get(cx).look.material,
+        focus: front,
         ..base
     };
     let opening = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| workspace::Workspace::new(files, saved, window, cx)));
