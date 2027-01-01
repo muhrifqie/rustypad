@@ -1,6 +1,6 @@
 @font-face { font-family: "Inal Sans"; src: url("/t/fonts/InalSans-Regular.ttf"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Inal Sans"; src: url("/t/fonts/InalSans-SemiBold.ttf"); font-weight: 600; font-display: swap; }
-@font-face { font-family: "JetBrains Mono"; src: url("/t/fonts/JetBrainsMono.ttf"); font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/t/fonts/GeistMono.woff2"); font-weight: 100 900; font-display: swap; }
 
 /* the colours of WaroengMail (repo waroengmail, web/src/app.css), light and dark */
 :root {
@@ -10,8 +10,8 @@
   --accent: #6b3fd4; --on: #fff; --tint: #eee8fc; --row-hover: #f7f6f9; --row-at: #f5f1fd; --bad: #c42b1c; --note: #1a7f37;
   --used: #6b737d; --dead: #c62828; --active: #1a7f37;
   --c0: #0550ae; --c1: #953800; --c2: #8250df; --c3: #1b7c83; --c4: #bf3989;
-  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
-  font: 14px/1.45 "Inal Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "Geist Mono", Consolas, monospace;
+  font: 16px/1.5 "Inal Sans", "Segoe UI", system-ui, sans-serif;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -51,7 +51,10 @@ main > section { position: relative; width: min(860px, 100% - 40px); margin: 0 a
 /* the back of an envelope, closed by an airmail edge, as on WaroengMail */
 .hero { position: relative; isolation: isolate; }
 .band { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: var(--band); }
-.band svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.band .letters { display: flex; justify-content: center; height: 100%; }
+/* as wide as the screen up to a laptop; past that it keeps its shape and the letters beside it come into view */
+.band svg { flex: none; width: min(100%, 1280px); height: 100%; }
+.band svg:not(:nth-child(2)) { opacity: .5; }
 .side { fill: var(--fold-side); }
 .front { fill: var(--fold-front); }
 .flap { fill: var(--fold); animation: fold .7s cubic-bezier(.3, 0, .15, 1) backwards; }
@@ -61,17 +64,12 @@ main > section { position: relative; width: min(860px, 100% - 40px); margin: 0 a
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 40px; width: min(860px, 100% - 40px); margin: 0 auto; padding: 46px 0 54px; }
 .top > div:first-child { min-width: 0; flex: 1; }
-.top h1 { font-size: clamp(28px, 4vw, 42px); line-height: 1.12; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
+.top h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.08; font-weight: 600; letter-spacing: -.025em; overflow-wrap: anywhere; text-wrap: balance; }
 #lead { max-width: 46ch; margin-top: 12px; font-size: 17px; color: var(--quiet); }
-.postage { position: relative; flex: none; width: 232px; height: 186px; }
-.stamp { position: absolute; top: 0; right: 0; width: 148px; height: 175px; transform: rotate(3deg); }
+.postage { flex: none; animation: stick .42s .3s cubic-bezier(.3, 0, .2, 1) backwards; }
+.stamp { display: block; width: 148px; height: 175px; transform: rotate(3deg); }
 .stamp text { fill: #fff; font-size: 9.5px; font-weight: 600; }
-.postmark { position: absolute; bottom: 0; left: 0; width: 118px; height: 118px; fill: none; stroke: var(--text); transform: rotate(-11deg); opacity: .86; animation: stamp .38s .35s cubic-bezier(.3, 0, .2, 1) backwards; }
-.postmark text { fill: var(--text); stroke: none; font-weight: 600; text-anchor: middle; }
-.postmark .ring { font-size: 13.5px; text-anchor: start; }
-.postmark .day { font-size: 42px; letter-spacing: -.03em; }
-.postmark .month { font-size: 14px; }
-@keyframes stamp { from { opacity: 0; transform: rotate(-4deg) scale(1.5); } }
+@keyframes stick { from { opacity: 0; transform: translateY(-10px) rotate(5deg) scale(1.12); } }
 
 /* all that is known about the link, in one ruled strip */
 .facts { margin-top: 28px; }
@@ -82,17 +80,18 @@ main > section { position: relative; width: min(860px, 100% - 40px); margin: 0 a
 .facts + .panel { margin-top: 14px; }
 
 .acts { display: flex; gap: 8px; margin-top: 22px; }
-.acts > .main, .acts .drop > .tool { height: 42px; padding: 0 18px; margin: 0; border-radius: 8px; }
+.acts .menu, .said { font-size: 14px; }
+.acts > .main, .acts .drop > .tool { font-size: 15px; font-weight: 600; height: 44px; padding: 0 18px; margin: 0; border-radius: 8px; }
 .acts .drop > .tool { background: var(--window); border: 1px solid var(--line); color: var(--text); }
 .acts .drop > .tool:hover { border-color: var(--accent); color: var(--accent); }
 
-.panel { overflow: hidden; background: var(--window); border: 1px solid var(--line); border-radius: 12px; }
+.panel { overflow: hidden; font-size: 14px; line-height: 1.45; background: var(--window); border: 1px solid var(--line); border-radius: 12px; }
 .stage { position: relative; min-height: 180px; }
 .stage:has(> .gate:not([hidden])) { display: grid; place-items: center; min-height: 420px; padding: 32px 16px; }
 .stage:has(> .cipher:not([hidden])) { min-height: 420px; }
 
 .how, .ask { padding-top: 64px; }
-.how h2, .ask h2 { font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
+.how h2, .ask h2 { font-size: 24px; font-weight: 600; letter-spacing: -.015em; }
 .how ol { display: grid; grid-template-columns: repeat(3, 1fr); margin: 24px 0 0; padding: 0; list-style: none; }
 .how li { position: relative; padding-right: 28px; }
 .how li > .i { width: 44px; height: 44px; padding: 11px; border-radius: 50%; background: var(--tint); color: var(--accent); }
@@ -298,4 +297,4 @@ button:disabled { opacity: .45; cursor: default; }
 
   .gate form .main, .gate input { height: 46px; font-size: 16px; }
 }
-@media (prefers-reduced-motion: reduce) { .said, .ask .i { transition: none; } .airmail, .flap, .postmark { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .said, .ask .i { transition: none; } .airmail, .flap, .postage { animation: none; } }

@@ -526,12 +526,6 @@ function details(opened) {
   }
   if (!opened && about.size) fact("size", bytes(about.size), "masih terkunci");
   fact("lock", about.password ? "Kata sandi" : "Lewat tautan", about.password ? "dan tautannya" : "tanpa kata sandi");
-  postmark(new Date(about.created || Date.now()));
-}
-
-function postmark(day) {
-  $("day").textContent = day.getDate();
-  $("month").textContent = day.toLocaleDateString("id-ID", { month: "short", year: "numeric" }).toUpperCase();
 }
 
 // ---- out of the page: clipboard and files
@@ -652,7 +646,6 @@ function welcome() {
 }
 
 async function start() {
-  postmark(new Date());
   if (!id && !code) return welcome();
   scramble();
   if (code) {
