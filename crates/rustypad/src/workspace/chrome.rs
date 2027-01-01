@@ -136,6 +136,7 @@ impl Workspace {
                     .entry("Pengaturan", Box::new(keys::ShowPrefs), &editor)
                     .separator()
                     .entry("Tutup tab", Box::new(keys::CloseTab), &editor)
+                    .entry("Buka lagi tab yang ditutup", Box::new(keys::ReopenTab), &editor)
                     .entry("Keluar", Box::new(keys::Quit), &editor),
                 PopupKind::Edit => m
                     .entry("Urungkan", Box::new(Undo), &editor)
@@ -507,7 +508,7 @@ impl Workspace {
             .child(line())
             .child(button("mark", IconName::CircleCheck, "Tandai digunakan", Some("ctrl-1"), Box::new(keys::MarkUsed)))
             .child(button("lines", IconName::Funnel, "Saring baris", Some("ctrl-alt-f"), Box::new(keys::FilterLines)))
-            .child(button("table", IconName::Table2, "Mode tabel", Some("ctrl-shift-t"), Box::new(keys::ToggleTable)).active(table))
+            .child(button("table", IconName::Table2, "Mode tabel", Some("ctrl-alt-t"), Box::new(keys::ToggleTable)).active(table))
             .child(button("split", IconName::Columns2, if split { "Gabungkan layar" } else { "Bagi layar" }, Some("ctrl-\\"), Box::new(keys::ToggleSplit)).active(split))
             .child(line())
             .child(button("wrap", IconName::TextWrap, "Bungkus kata", Some("alt-z"), Box::new(keys::ToggleWrap)).active(wrap))

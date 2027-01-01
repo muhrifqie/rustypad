@@ -541,6 +541,19 @@ impl Prefs {
         let dir = inal_ui::paths::data_dir();
         let shown = dir.display().to_string();
         vec![
+            #[cfg(windows)]
+            {
+                let ours = crate::assoc::is_default();
+                let hint = if ours { "Berkas .txt sudah dibuka dengan RustyPad" } else { "Gantikan Notepad. Pilih RustyPad di jendela Windows yang terbuka" };
+                self.row("Pembuka berkas teks", hint, false, cx, |_, cx| {
+                    float::button("default-app", if ours { "Atur jenis berkas" } else { "Jadikan bawaan" }, !ours, true, cx)
+                        .on_click(|_, _, cx| match std::env::current_exe().and_then(|exe| crate::assoc::register(&exe)) {
+                            Ok(()) => cx.open_url(crate::assoc::CHOOSE),
+                            Err(e) => crate::notice::say(format!("Gagal mendaftar ke Windows: {e}"), crate::sound::Tone::Error, cx),
+                        })
+                        .into_any_element()
+                })
+            },
             self.row("Folder data", shown, false, cx, |_, cx| {
                 // (a browser has no folder to open)
                 float::button("data-folder", "Buka folder", false, !cfg!(target_family = "wasm"), cx)

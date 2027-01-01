@@ -45,6 +45,7 @@ pub(crate) use tools::TOOL_KEYS;
 
 pub const LOGO: &str = "rustypad/icon.svg";
 
+const CLOSED_KEPT: usize = 20;
 const STATUS_HEIGHT: f32 = 26.;
 const DEFAULT_FONT_SIZE: f32 = 14.;
 /// Changes are on disk this long after they are made; a big text, which takes longer to write, a little later.
@@ -100,6 +101,8 @@ pub struct Workspace {
     unread: Vec<SavedTab>,
     /// The unsaved texts that are on disk, by name.
     backups: HashSet<String>,
+    /// The tabs closed last, with the text of those not saved. Only while the program runs.
+    closed: Vec<(SavedTab, Option<String>)>,
     /// What state.toml says.
     remembered: Option<State>,
     backup_failed: bool,
@@ -174,6 +177,7 @@ impl Workspace {
             session,
             unread: Vec::new(),
             backups: HashSet::new(),
+            closed: Vec::new(),
             remembered: None,
             backup_failed: false,
             find,
@@ -290,6 +294,12 @@ impl Workspace {
                 }
                 self.compares.retain(|(c, _)| open.contains(&c.entity_id()));
                 self.prefs.take_if(|(p, _)| !open.contains(&p.entity_id()));
+                for closed in self.tabs.iter().filter(|t| !open.contains(&t.entity_id())) {
+                    if !closed.read(cx).is_copy() && !closed.read(cx).is_untouched(cx) {
+                        self.closed.push(closed.update(cx, |t, cx| t.keepsake(cx)));
+                    }
+                }
+                self.closed.drain(..self.closed.len().saturating_sub(CLOSED_KEPT));
                 self.tabs.retain(|t| open.contains(&t.entity_id()));
                 self.tab_subs.retain(|(id, _)| open.contains(id));
                 self.sync_sides(cx);
@@ -557,6 +567,40 @@ impl Workspace {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+    }
+
+    /// Opens the tab that was closed last, with its text even when that was never saved.
+    fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((saved, text)) = self.closed.pop() else {
+            return crate::notice::say("Tidak ada tab yang baru ditutup", crate::sound::Tone::Error, cx);
+        };
+        let open = self.tabs.iter().find(|t| t.read(cx).path().zip(saved.path.as_deref()).is_some_and(|(a, b)| same_path(a, b)));
+        if let Some((pane, item)) = open.and_then(|t| self.place_of(t.entity_id(), cx)) {
+            return self.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx));
+        }
+        let path = saved.path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = cx.background_executor().spawn(async move { path.map(|p| document::load(&p)) }).await;
+            let _ = this.update_in(cx, |this, window, cx| match (text, read) {
+                (Some(text), read) => {
+                    let tab = cx.new(|cx| {
+                        let mut tab = EditorTab::from_unsaved(&saved, text, read.and_then(Result::ok), window, cx);
+                        tab.forget_backup();
+                        tab
+                    });
+                    this.replace_unused(tab, window, cx);
+                }
+                (None, Some(Ok(loaded))) => {
+                    this.add_loaded(loaded, window, cx);
+                    if let Some(t) = this.active_tab(cx) {
+                        t.update(cx, |t, cx| t.restore(&saved, cx));
+                    }
+                }
+                (None, Some(Err(e))) => this.toast(format!("Gagal membuka {}", saved.path.as_deref().map_or_else(String::new, file_name)), e.to_string(), true, cx),
+                (None, None) => {}
+            });
         })
         .detach();
     }
@@ -1199,6 +1243,7 @@ impl Render for Workspace {
                     this.save_as(t, After::Stay, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &keys::ReopenTab, window, cx| this.reopen(window, cx)))
             .on_action(cx.listener(|this, _: &keys::PinTab, _, cx| {
                 if let Some((pane, item)) = this.active_tab(cx).and_then(|t| this.place_of(t.entity_id(), cx)) {
                     this.toggle_pin(pane, item, cx);

@@ -9,7 +9,7 @@ use crate::workspace::TOOL_KEYS;
 actions!(
     rustypad,
     [
-        NewTab, OpenFile, Save, SaveAs, SaveAll, CloseTab, PinTab, NextTab, PrevTab, Quit, FindNext, FindPrev, ToggleWrap, ToggleNumbers,
+        NewTab, OpenFile, Save, SaveAs, SaveAll, CloseTab, ReopenTab, PinTab, NextTab, PrevTab, Quit, FindNext, FindPrev, ToggleWrap, ToggleNumbers,
         ToggleSpaces, ZoomIn, ZoomOut, ZoomReset,
         FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine, TextMenu,
         BlockUp, BlockDown, BlockLeft, BlockRight, BlockHome, BlockEnd, MarkUsed, MarkDead, MarkActive,
@@ -37,6 +37,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-s", SaveAs, ctx),
         KeyBinding::new("ctrl-alt-s", SaveAll, ctx),
         KeyBinding::new("ctrl-w", CloseTab, ctx),
+        KeyBinding::new("ctrl-shift-t", ReopenTab, ctx),
         KeyBinding::new("ctrl-alt-p", PinTab, ctx),
         KeyBinding::new("ctrl-f4", CloseTab, ctx),
         KeyBinding::new("ctrl-tab", NextTab, ctx),
@@ -76,7 +77,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-\\", ToggleSplit, ctx),
         KeyBinding::new("ctrl-shift-\\", SplitDown, ctx),
         KeyBinding::new("f8", NextPane, ctx),
-        KeyBinding::new("ctrl-shift-t", ToggleTable, ctx),
+        KeyBinding::new("ctrl-alt-t", ToggleTable, ctx),
         KeyBinding::new("alt-shift-up", BlockUp, text),
         KeyBinding::new("alt-shift-down", BlockDown, text),
         KeyBinding::new("alt-shift-left", BlockLeft, text),

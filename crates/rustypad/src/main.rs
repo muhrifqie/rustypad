@@ -17,6 +17,8 @@ mod glass;
 mod history;
 #[cfg(not(target_family = "wasm"))]
 mod instance;
+#[cfg(windows)]
+mod assoc;
 mod keys;
 mod language;
 mod lines;
@@ -31,6 +33,8 @@ mod prefs;
 mod results;
 mod scroll;
 mod session;
+#[cfg(windows)]
+mod setup;
 mod share;
 mod share_popup;
 mod smart;
@@ -133,6 +137,10 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> (Option<String>
 #[cfg(not(target_family = "wasm"))]
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    #[cfg(windows)]
+    if setup::run() {
+        return;
+    }
     let (theme_arg, files) = parse_args(std::env::args_os().skip(1));
     let Some(instance) = instance::claim(&inal_ui::paths::data_dir(), &files) else { return };
     let theme_arg = theme_arg.as_deref().map(ThemePref::from_setting);

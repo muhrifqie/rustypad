@@ -613,7 +613,7 @@ fn a_table_copies_columns_and_marks_lines(cx: &mut TestAppContext) {
     let dir = temp_dir("table");
     let file = write(&dir.join("a.txt"), b"// akun\na@x.id|satu\nb@x.id|dua");
     let (ws, cx) = start(vec![file], cx);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-alt-t");
     cx.run_until_parked();
     let tab = active(&ws, cx);
     let column = |i: usize, cx: &VisualTestContext| tab.read_with(cx, |t, cx| t.table_column(i, cx));
@@ -925,4 +925,28 @@ fn accounts_listed_twice_are_found_in_all_tabs(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-w");
     cx.run_until_parked();
     assert!(ws.read_with(cx, |ws, _| ws.compares.is_empty()));
+}
+
+#[gpui::test]
+fn a_closed_tab_comes_back(cx: &mut TestAppContext) {
+    let dir = temp_dir("reopen");
+    let file = write(&dir.join("a.txt"), b"isi");
+    let (ws, cx) = start(vec![file], cx);
+    // a tab pinned and never changed is read from its file again
+    cx.simulate_keystrokes("ctrl-alt-p ctrl-w");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    assert_eq!(text(&ws, cx), "isi");
+    assert!(active(&ws, cx).read_with(cx, |t, _| t.pinned));
+    // text that was thrown away comes back too, still unsaved
+    cx.simulate_input("Z");
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+    ws.update_in(cx, |ws, window, cx| ws.answer_discard(window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    assert!(text(&ws, cx).contains('Z'));
+    assert!(dirty(&ws, cx));
 }

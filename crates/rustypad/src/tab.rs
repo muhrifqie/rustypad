@@ -144,6 +144,13 @@ impl EditorTab {
         this
     }
 
+    /// The tab and, when it was not saved, its text: enough to open it again after it is closed.
+    pub fn keepsake(&mut self, cx: &App) -> (SavedTab, Option<String>) {
+        let text = self.dirty.then(|| self.state.read(cx).text().to_string());
+        // (the written copy of the text goes with the tab)
+        (SavedTab { unsaved: None, ..self.remember(&mut Vec::new(), cx) }, text)
+    }
+
     /// What the last run left of the tab, apart from its text.
     pub fn restore(&mut self, saved: &SavedTab, cx: &mut Context<Self>) {
         self.place_caret(saved.caret, cx);
