@@ -22,6 +22,8 @@ Editor teks ringan untuk Windows, dengan tampilan keluarga [RustyFiles](https://
 | Ctrl+S / Ctrl+Shift+S | Simpan / Simpan sebagai |
 | Ctrl+W | Tutup tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Pindah tab |
+| Ctrl+Shift+T | Buka lagi tab yang ditutup |
+| Ctrl+Alt+P | Sematkan atau lepas tab |
 | Ctrl+F / Ctrl+H | Cari / Ganti |
 | F3 / Shift+F3 | Hasil berikutnya / sebelumnya |
 | Alt+Z | Bungkus baris |
@@ -36,6 +38,10 @@ cargo build --release
 Hasilnya `target/release/rustypad.exe`. Tes: `cargo test --workspace`.
 
 Setelan ada di `%APPDATA%\rustypad\settings.toml` (mis. `font_family`, `font_size`, `word_wrap`, `line_numbers`, `theme`).
+
+## Installer
+
+`powershell -ExecutionPolicy Bypass -File tools/release.ps1` menghasilkan `target/dist/RustyPad-Setup-<versi>.exe`: satu berkas, tanpa Visual C++ Runtime. Dibuka langsung = memasang untuk pengguna itu (tanpa administrator). `--install <folder>` memasang tanpa bertanya, `--uninstall` menghapus. Datanya di `%APPDATA%\rustypad` tidak ikut terhapus.
 
 ## Kredit
 
