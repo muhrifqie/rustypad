@@ -45,6 +45,10 @@ pub struct Settings {
     pub line_numbers: bool,
     /// Spaces and tabs are drawn.
     pub show_spaces: bool,
+    /// The other places of the selected words, and the pair of the bracket at the caret, are marked.
+    pub highlight_same: bool,
+    /// An opening bracket or quote brings its closing one (texts opened from then on).
+    pub auto_close: bool,
     /// The interface's size: 1 is normal, 0 follows `font_size`.
     pub ui_scale: f32,
 }
@@ -75,6 +79,8 @@ impl Default for Settings {
             word_wrap: true,
             line_numbers: true,
             show_spaces: false,
+            highlight_same: true,
+            auto_close: true,
             ui_scale: 1.0,
         }
     }

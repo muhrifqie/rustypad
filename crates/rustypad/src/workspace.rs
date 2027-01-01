@@ -31,11 +31,12 @@ use crate::keys;
 use crate::motion::{Enter, enter};
 use crate::guide::Guide;
 use crate::palette::Palette;
+use crate::prefs::Prefs;
 use crate::results::Results;
 use crate::session::{Restored, Session, Snapshot};
 use crate::state::{Rect, SavedTab, SavedWindow, State};
 use crate::tab::{EditorTab, SaveNote, TabItem};
-pub(crate) use chrome::{Popup, PopupKind};
+pub(crate) use chrome::{BACKDROPS, Popup, PopupKind, THEMES, UI_SCALES};
 use search::FolderReplace;
 pub(crate) use tools::TOOL_KEYS;
 
@@ -104,6 +105,7 @@ pub struct Workspace {
     pub(crate) results: Option<(Entity<Results>, Subscription)>,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
     pub(crate) guide: Option<(Entity<Guide>, Subscription)>,
+    pub(crate) prefs: Option<(Entity<Prefs>, Subscription)>,
     stop_scan: Arc<AtomicBool>,
     save_task: Option<Task<()>>,
     /// How much larger the text of each side is, while the window is split.
@@ -171,6 +173,7 @@ impl Workspace {
             results: None,
             palette: None,
             guide: None,
+            prefs: None,
             stop_scan: Arc::default(),
             save_task: None,
             zooms: HashMap::new(),
@@ -232,8 +235,9 @@ impl Workspace {
     }
 
     fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(t) = self.active_tab(cx) {
-            t.read(cx).focus_handle(cx).focus(window, cx);
+        let handle = self.panes.read(cx).active_item().map(|i| i.focus_handle(cx));
+        if let Some(handle) = handle {
+            handle.focus(window, cx);
         }
     }
 
@@ -261,6 +265,7 @@ impl Workspace {
                         other.update(cx, |t, cx| t.leave_twin(cx));
                     }
                 }
+                self.prefs.take_if(|(p, _)| !open.contains(&p.entity_id()));
                 self.tabs.retain(|t| open.contains(&t.entity_id()));
                 self.tab_subs.retain(|(id, _)| open.contains(id));
                 self.sync_sides(cx);
@@ -304,7 +309,7 @@ impl Workspace {
 
     /// The tab's file also on a new side of the window. A file is in two places at most: then the tab itself moves.
     pub(crate) fn show_twice(&mut self, pane: PaneId, item: ItemId, dir: SplitDirection, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tab_at(pane, item, cx) else { return };
+        let Some(tab) = self.tab_at(pane, item, cx) else { return self.split_tab(pane, item, dir, window, cx) };
         if tab.read(cx).is_untouched(cx) || tab.read(cx).twin(cx).is_some() {
             return self.split_tab(pane, item, dir, window, cx);
         }
@@ -375,7 +380,7 @@ impl Workspace {
             }
             self.panes.update(cx, |p, cx| p.close_item(pane, item, true, window, cx));
         }
-        let front = front.map(|t| t.entity_id().as_u64().to_string());
+        let front = front.map(|t| t.entity_id()).or_else(|| self.panes.read(cx).active_item().map(|i| i.view().entity_id())).map(|id| id.as_u64().to_string());
         self.panes.update(cx, |p, cx| {
             let items: Vec<String> = p.serialize(cx).root.items().into_iter().cloned().collect();
             let active = items.iter().position(|i| Some(i) == front.as_ref()).unwrap_or(0);

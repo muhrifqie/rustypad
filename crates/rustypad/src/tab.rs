@@ -171,9 +171,9 @@ impl EditorTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (wrap, numbers, spaces) = {
+        let (wrap, numbers, spaces, close) = {
             let s = Settings::get(cx);
-            (s.word_wrap, s.line_numbers, s.show_spaces)
+            (s.word_wrap, s.line_numbers, s.show_spaces, s.auto_close)
         };
         let lang = language::of(path.as_deref());
         let state = cx.new(|cx| {
@@ -182,7 +182,7 @@ impl EditorTab {
                 .searchable(false)
                 .language(lang)
                 .folding(true)
-                .auto_close(true)
+                .auto_close(close)
                 .tab_size(TabSize { tab_size: 4, hard_tabs: false })
                 .soft_wrap(wrap)
                 .line_number(numbers)
@@ -220,6 +220,7 @@ impl EditorTab {
                     s.set_line_number(numbers, window, cx);
                     s.set_show_whitespaces(spaces, window, cx);
                 });
+                this.point(cx);
             }),
             cx.observe_global::<Theme>(|this, cx| {
                 this.mark_notes(cx);
@@ -777,7 +778,7 @@ impl EditorTab {
             (s.selected_range(), s.selections().len() == 1, s.text().clone())
         };
         // the find window colours its own matches
-        let quiet = !one || text.len() > BIG || self.search.shown && self.search.query.is_some();
+        let quiet = !Settings::get(cx).highlight_same || !one || text.len() > BIG || self.search.shown && self.search.query.is_some();
         let now = Some((self.edits, selection.clone(), quiet));
         if self.pointed == now {
             return;

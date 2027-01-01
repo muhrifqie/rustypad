@@ -83,7 +83,7 @@ pub const GROUPS: [Group; 9] = [
         ("ctrl-x", "Potong, atau satu baris"),
         ("ctrl-v", "Tempel"),
     ]),
-    ("Bantuan", &[("f1", "Panduan ini"), ("ctrl-shift-p", "Semua perintah")]),
+    ("Bantuan", &[("f1", "Panduan ini"), ("ctrl-shift-p", "Semua perintah"), ("ctrl-,", "Pengaturan")]),
 ];
 
 /// Name, label and width in keys. An empty name is a gap.

@@ -7,6 +7,7 @@ use gpui_kit::*;
 use super::{PopupKind, Workspace};
 use crate::guide::{Guide, GuideClosed};
 use crate::keys;
+use crate::prefs::{EditFile, Prefs, PrefsItem};
 use crate::notes::Status;
 use crate::palette::{Entry, Palette, PaletteEvent};
 use crate::text_tools::Tool;
@@ -88,6 +89,7 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &keys::TextMenu, window, cx| this.open_popup(PopupKind::Text(window.mouse_position()), window, cx)))
         .on_action(cx.listener(|this, _: &keys::ShowGuide, window, cx| this.toggle_guide(window, cx)))
+        .on_action(cx.listener(|this, _: &keys::ShowPrefs, window, cx| this.open_prefs(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CommandPalette, window, cx| this.open_palette("", window, cx)))
         .on_action(cx.listener(|this, _: &keys::GoToLine, window, cx| this.open_palette(":", window, cx)))
     }
@@ -128,6 +130,7 @@ impl Workspace {
             action("Bagi layar ke bawah", "Tampilan", "ctrl-shift-\\", Box::new(keys::SplitDown)),
             action("Ke panel sebelah", "Tampilan", "f8", Box::new(keys::NextPane)),
             action("Panduan pintasan keyboard", "Bantuan", "f1", Box::new(keys::ShowGuide)),
+            action("Pengaturan", "Bantuan", "ctrl-,", Box::new(keys::ShowPrefs)),
             action("Mode tabel", "Tampilan", "ctrl-shift-t", Box::new(keys::ToggleTable)),
             action("Bungkus kata", "Tampilan", "alt-z", Box::new(keys::ToggleWrap)),
             action("Nomor baris", "Tampilan", "", Box::new(keys::ToggleNumbers)),
@@ -206,6 +209,32 @@ impl Workspace {
             });
             self.guide = Some((guide, sub));
         }
+        cx.notify();
+    }
+
+    /// The settings page, in a tab of its own; there is one.
+    pub(crate) fn open_prefs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        if let Some((pane, item)) = self.prefs.as_ref().and_then(|(p, _)| self.place_of(p.entity_id(), cx)) {
+            return self.panes.update(cx, |p, cx| p.select_tab(pane, item, window, cx));
+        }
+        let prefs = cx.new(|cx| Prefs::new(window, cx));
+        let sub = cx.subscribe_in(&prefs, window, |_, _, _: &EditFile, window, cx| {
+            let (path, settings) = (inal_ui::paths::settings_file(), inal_ui::Settings::get(cx).clone());
+            let file = path.clone();
+            // until something is changed there is no file
+            let ready = cx.background_executor().spawn(async move { if file.exists() { Ok(()) } else { settings.save() } });
+            cx.spawn_in(window, async move |this, cx| {
+                let ready = ready.await;
+                let _ = this.update_in(cx, |this, window, cx| match ready {
+                    Ok(()) => this.open_paths(vec![path], window, cx),
+                    Err(e) => this.toast("Gagal menulis settings.toml", e.to_string(), true, cx),
+                });
+            })
+            .detach();
+        });
+        self.prefs = Some((prefs.clone(), sub));
+        self.panes.update(cx, |p, cx| p.add_tab(Box::new(PrefsItem(prefs)), window, cx));
         cx.notify();
     }
 

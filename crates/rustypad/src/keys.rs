@@ -13,7 +13,7 @@ actions!(
         ToggleSpaces, ZoomIn, ZoomOut, ZoomReset,
         FindInFolder, ChooseFont, ToggleTheme, ToggleComment, SelectNext, SelectSame, CommandPalette, GoToLine, TextMenu,
         BlockUp, BlockDown, BlockLeft, BlockRight, BlockHome, BlockEnd, MarkUsed, MarkDead, MarkActive,
-        ToggleBookmark, NextBookmark, PrevBookmark, FilterLines, ToggleTable, SplitRight, SplitDown, ToggleSplit, JoinPanes, NextPane, ShowGuide
+        ToggleBookmark, NextBookmark, PrevBookmark, FilterLines, ToggleTable, SplitRight, SplitDown, ToggleSplit, JoinPanes, NextPane, ShowGuide, ShowPrefs
     ]
 );
 
@@ -53,6 +53,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-z", Redo, Some("Input")),
         KeyBinding::new("ctrl-shift-p", CommandPalette, ctx),
         KeyBinding::new("f1", ShowGuide, ctx),
+        KeyBinding::new("ctrl-,", ShowPrefs, ctx),
         KeyBinding::new("ctrl-g", GoToLine, text),
         KeyBinding::new("alt-j", SelectNext, text),
         KeyBinding::new("ctrl-1", MarkUsed, text),

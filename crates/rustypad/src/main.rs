@@ -23,6 +23,7 @@ mod pairs;
 mod motion;
 mod guide;
 mod palette;
+mod prefs;
 mod results;
 mod session;
 mod state;

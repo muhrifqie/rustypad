@@ -825,3 +825,48 @@ fn the_guide_names_every_shortcut(cx: &mut TestAppContext) {
     cx.simulate_input("a");
     assert_eq!(text(&ws, cx), "a");
 }
+
+#[gpui::test]
+fn the_settings_page_is_one_tab_and_the_window_works_around_it(cx: &mut TestAppContext) {
+    use crate::workspace::PopupKind;
+    let dir = temp_dir("prefs");
+    let data = dir.join("data");
+    let file = write(&dir.join("a.txt"), b"isi");
+    {
+        let (ws, cx) = start_in(data.clone(), vec![file], cx);
+        let count = |cx: &VisualTestContext| ws.read_with(cx, |ws, cx| ws.panes.read(cx).items().count());
+        cx.simulate_keystrokes("ctrl-,");
+        cx.run_until_parked();
+        assert_eq!(count(cx), 2);
+        assert!(ws.read_with(cx, |ws, cx| ws.active_tab(cx).is_none() && ws.panes.read(cx).active_item().is_some_and(|i| i.title(cx) == "Pengaturan")));
+        cx.simulate_keystrokes("ctrl-,");
+        assert_eq!(count(cx), 2, "opened twice");
+        // typing goes nowhere, and menus, the guide and the find window still open
+        cx.simulate_input("x");
+        for kind in [PopupKind::File, PopupKind::View, PopupKind::Encode] {
+            ws.update_in(cx, |ws, window, cx| ws.open_popup(kind, window, cx));
+            cx.run_until_parked();
+            assert!(ws.read_with(cx, |ws, _| ws.popup.is_some()), "{kind:?}");
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_keystrokes("f1 escape ctrl-f escape");
+        // beside a text, joined again, and split while the window closes
+        cx.simulate_keystrokes("ctrl-\\");
+        cx.run_until_parked();
+        assert!(ws.read_with(cx, |ws, cx| ws.is_split(cx)));
+        cx.simulate_keystrokes("ctrl-\\");
+        cx.run_until_parked();
+        assert!(ws.read_with(cx, |ws, cx| !ws.is_split(cx)));
+        assert!(ws.read_with(cx, |ws, cx| ws.active_tab(cx).is_none()), "the page stays in front");
+        cx.simulate_keystrokes("ctrl-w");
+        cx.run_until_parked();
+        assert!(ws.read_with(cx, |ws, _| ws.prefs.is_none()));
+        assert_eq!(text(&ws, cx), "isi");
+        cx.simulate_keystrokes("ctrl-, ctrl-\\");
+        cx.run_until_parked();
+        assert!(cx.simulate_close());
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!(titles(&ws, cx), ["a.txt"]);
+    assert_eq!(text(&ws, cx), "isi");
+}

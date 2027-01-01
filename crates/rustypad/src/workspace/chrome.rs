@@ -32,9 +32,9 @@ const COUNT_LIMIT: usize = 1_000_000;
 
 const ENCODINGS: [Encoding; 5] = [Encoding::Utf8, Encoding::Utf8Bom, Encoding::Utf16Le, Encoding::Utf16Be, Encoding::Windows1252];
 const EOLS: [(Eol, &str); 3] = [(Eol::CrLf, "Windows (CRLF)"), (Eol::Lf, "Unix (LF)"), (Eol::Cr, "Mac lama (CR)")];
-const THEMES: [(&str, &str); 5] =
+pub(crate) const THEMES: [(&str, &str); 5] =
     [("inherit", "Ikuti RustyFiles"), ("system", "Ikuti Windows"), ("light", "Terang"), ("dark", "Gelap"), ("black", "Hitam")];
-const BACKDROPS: [(&str, &str); 6] = [
+pub(crate) const BACKDROPS: [(&str, &str); 6] = [
     ("inherit", "Ikuti RustyFiles"),
     ("solid", "Polos"),
     ("mica", "Mica"),
@@ -42,7 +42,7 @@ const BACKDROPS: [(&str, &str); 6] = [
     ("acrylic", "Akrilik (buram)"),
     ("glass", "Kaca (HyperGlass)"),
 ];
-const UI_SCALES: [(f32, &str); 5] =
+pub(crate) const UI_SCALES: [(f32, &str); 5] =
     [(0.9, "Kecil"), (1.0, "Normal"), (1.15, "Besar"), (1.3, "Sangat besar"), (FOLLOW, "Ikut ukuran teks")];
 /// How much of the window's own colour lies over the material (`Settings::tint`).
 const TINTS: [(i32, &str); 4] = [(-1, "Bawaan"), (20, "Bening"), (50, "Sedang"), (85, "Pekat")];
@@ -84,17 +84,16 @@ impl Workspace {
     // ---- menus -----------------------------------------------------------------------------------------------------
 
     pub(crate) fn open_popup(&mut self, kind: PopupKind, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab(cx) else { return };
-        let table = tab.read(cx).is_table();
+        // (the settings page has no text: its menus show what a new text would)
+        let tab = self.active_tab(cx);
+        let table = tab.as_ref().is_some_and(|t| t.read(cx).is_table());
         let single = match kind {
             PopupKind::Tab { pane, item, .. } => self.tab_at(pane, item, cx).is_some_and(|t| t.read(cx).twin(cx).is_none() && !t.read(cx).is_untouched(cx)),
             _ => false,
         };
         let split = self.is_split(cx);
-        let (format, language, editor) = {
-            let t = tab.read(cx);
-            (t.format(), t.language(), t.focus_handle(cx))
-        };
+        let (format, language) = tab.as_ref().map_or((Format::default(), "text"), |t| (t.read(cx).format(), t.read(cx).language()));
+        let editor = self.panes.read(cx).active_item().map_or_else(|| self.focus_handle.clone(), |i| i.focus_handle(cx));
         let settings = Settings::get(cx).clone();
         let (backdrop, own_tint, ui_scale) = (settings.backdrop.clone(), settings.tint, settings.ui_scale);
         let weak = cx.weak_entity();
@@ -128,6 +127,8 @@ impl Workspace {
                     .entry("Simpan", Box::new(keys::Save), &editor)
                     .entry("Simpan sebagai…", Box::new(keys::SaveAs), &editor)
                     .entry("Simpan semua", Box::new(keys::SaveAll), &editor)
+                    .separator()
+                    .entry("Pengaturan", Box::new(keys::ShowPrefs), &editor)
                     .separator()
                     .entry("Tutup tab", Box::new(keys::CloseTab), &editor)
                     .entry("Keluar", Box::new(keys::Quit), &editor),
@@ -429,12 +430,12 @@ impl Workspace {
 
     /// The active file's name alone: its tab and the taskbar tell the rest.
     fn file_name(&self, cx: &App) -> SharedString {
-        self.active_tab(cx).map_or_else(|| "RustyPad".into(), |t| t.read(cx).title())
+        self.panes.read(cx).active_item().map_or_else(|| "RustyPad".into(), |i| i.title(cx))
     }
 
     /// The active file's full path (or its name) and whether it has unsaved changes.
     pub(super) fn title(&self, cx: &App) -> (SharedString, bool) {
-        let Some(tab) = self.active_tab(cx) else { return ("RustyPad".into(), false) };
+        let Some(tab) = self.active_tab(cx) else { return (self.file_name(cx), false) };
         let tab = tab.read(cx);
         (tab.path().map_or_else(|| tab.title(), |p| p.display().to_string().into()), tab.is_dirty())
     }
@@ -513,6 +514,7 @@ impl Workspace {
             // a click here leaves the keyboard in the text
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .child(tools)
+            .child(button("prefs", IconName::Settings, "Pengaturan", Some("ctrl-,"), Box::new(keys::ShowPrefs)).active(self.active_tab(cx).is_none()))
             .child(button(
                 "theme",
                 if p.dark { IconName::Sun } else { IconName::Moon },
