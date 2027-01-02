@@ -107,7 +107,11 @@ impl Workspace {
                 tab.update(cx, |t, cx| t.toggle_bookmark(cx));
             }
         }))
-        .on_action(cx.listener(|this, _: &keys::NextBookmark, _, cx| this.go_to_bookmark(false, cx)))
+        .on_action(cx.listener(|this, _: &keys::NextBookmark, window, cx| {
+            if !this.rename_under_pointer(window, cx) {
+                this.go_to_bookmark(false, cx);
+            }
+        }))
         .on_action(cx.listener(|this, _: &keys::PrevBookmark, _, cx| this.go_to_bookmark(true, cx)))
         .on_action(cx.listener(|this, _: &keys::ToggleTable, window, cx| {
             if let Some(tab) = this.active_tab(cx) {

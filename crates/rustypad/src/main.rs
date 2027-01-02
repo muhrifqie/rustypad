@@ -18,6 +18,7 @@ mod compare;
 mod clips;
 mod document;
 mod extras;
+mod files;
 mod find;
 mod find_panel;
 mod float;

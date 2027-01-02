@@ -5,6 +5,7 @@
 mod api;
 mod chrome;
 mod extras;
+mod files;
 mod hints;
 mod search;
 mod sync;
@@ -76,6 +77,8 @@ pub(crate) enum Question {
     /// The file changed on disk since it was read.
     Overwrite { tab: Entity<EditorTab>, after: After },
     ReplaceInFiles(FolderReplace),
+    /// A file of the folder panel goes to the Recycle Bin.
+    Trash(PathBuf),
 }
 
 pub(crate) struct Toast {
@@ -101,7 +104,7 @@ pub struct Workspace {
     /// How many files are being read.
     opening: usize,
     /// What is remembered between runs, unsaved text too.
-    session: Session,
+    pub(crate) session: Session,
     /// The tabs of the last run that are still to be read.
     pending: VecDeque<SavedTab>,
     /// Tabs of the last run that could not be read: remembered, so the next start tries again.
@@ -136,7 +139,7 @@ pub struct Workspace {
     /// Takes the printed page away again.
     printed: Option<Task<()>>,
     pub(crate) compares: Vec<(Entity<Compare>, Subscription)>,
-    sidebar: Option<Entity<crate::sidebar::Sidebar>>,
+    pub(crate) sidebar: Option<Entity<crate::sidebar::Sidebar>>,
     previews: Vec<Entity<crate::preview::Preview>>,
     /// Only the text and its tabs, over the whole screen.
     pub(crate) focus_mode: bool,
@@ -719,6 +722,8 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let on_disk = on_disk.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                // (it may have got another name meanwhile)
+                let path = tab.read(cx).path().map_or(path, Path::to_path_buf);
                 if on_disk.is_some() && on_disk != stamp && tab.read(cx).stamp() == stamp {
                     this.ask(Question::Overwrite { tab, after }, window, cx);
                 } else {
@@ -993,6 +998,7 @@ impl Workspace {
             Question::CloseTab { pane, item, tab } => self.save(tab, After::CloseTab(pane, item), window, cx),
             Question::Quit => self.save_all_then_quit(window, cx),
             Question::ReplaceInFiles(job) => self.replace_in_files(job, window, cx),
+            Question::Trash(path) => self.trash_file(path, window, cx),
             Question::Overwrite { tab, after } => {
                 let path = tab.read(cx).path().map(Path::to_path_buf);
                 if let Some(path) = path {
@@ -1011,7 +1017,7 @@ impl Workspace {
                 self.focus_editor(window, cx);
             }
             Question::Quit => self.quit(window, cx),
-            Question::ReplaceInFiles(_) => self.focus_editor(window, cx),
+            Question::ReplaceInFiles(_) | Question::Trash(_) => self.focus_editor(window, cx),
             Question::Overwrite { tab, after } => {
                 self.focus_editor(window, cx);
                 self.save_as(tab, after, window, cx);
@@ -1190,6 +1196,11 @@ impl Workspace {
                 "",
                 "Ganti semua",
             ),
+            Question::Trash(path) => {
+                let kept = self.tabs.iter().any(|t| t.read(cx).is_dirty() && t.read(cx).path().is_some_and(|p| same_path(p, path)));
+                let more = if kept { " Tab-nya tetap terbuka karena ada isi yang belum disimpan." } else { "" };
+                ("Hapus berkas?", format!("\"{}\" dipindah ke Recycle Bin dan masih bisa dikembalikan dari sana.{more}", file_name(path)), "", "Hapus")
+            }
         };
         let button = |id: &'static str, label: &'static str| {
             div().id(id).px(ui(12.)).py(ui(5.)).rounded(ui(6.)).border_1().cursor_pointer().child(label)
@@ -1300,7 +1311,12 @@ impl Render for Workspace {
         let calm = self.focus_mode;
         if let Some(side) = self.sidebar.clone() {
             let front = self.active_tab(cx).and_then(|t| t.read(cx).path().map(Path::to_path_buf));
-            side.update(cx, |s, cx| s.set_front(front, cx));
+            let dirty = self.dirty_files(cx);
+            let menu_open = self.popup.is_some();
+            side.update(cx, |s, cx| {
+                s.set_front(front, dirty, cx);
+                s.set_menu_open(menu_open, cx);
+            });
         }
         self.tool_actions(root, cx)
             // no shortcuts behind a question

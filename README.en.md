@@ -39,6 +39,7 @@ Since 0.4.0, new versions are announced in the status bar and installed with one
 - **Local API.** Scripts on the same PC can read and change tabs, take the next account from a list, or run the text tools over HTTP. Off by default and protected by a token. See the [guide](docs/api.md) (in Indonesian).
 - **Covered passwords.** Ctrl+Alt+X hides passwords on screen, for example while sharing it. They can still be copied.
 - **Live Markdown preview** beside the text.
+- **Folder panel**: pin, rename, duplicate, create, search and sort files, or send them to the Recycle Bin. Open tabs, unsaved text and version history follow a renamed file, and a taken name is never overwritten.
 - **Find, replace and filter** with regex, in one file or a whole folder.
 - Multiple cursors, column selection, split view, comparing two tabs, syntax colours for 18 languages, and Mica, acrylic or glass backgrounds.
 
@@ -63,6 +64,7 @@ Press F1 in the app for a visual guide.
 | Ctrl+Alt+U | Account and sync |
 | Ctrl+P | Jump to a tab or file |
 | Ctrl+B | Folder panel |
+| F2 over a file in the panel | Rename the file |
 | Ctrl+W | Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Switch tabs |
 | Ctrl+Shift+W | Reopen closed tab |

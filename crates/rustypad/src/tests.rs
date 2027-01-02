@@ -1222,3 +1222,74 @@ fn two_computers_keep_their_notes_in_step(cx: &mut TestAppContext) {
     sync::delete_account(&three, "password ketiga").unwrap();
     assert!(sync::sign_in(&address, &email, "password ketiga").is_err());
 }
+
+#[gpui::test]
+fn everything_follows_a_file_renamed_in_the_panel(cx: &mut TestAppContext) {
+    use crate::sidebar::Job;
+    let dir = temp_dir("panel");
+    let data = dir.join("data");
+    std::fs::create_dir_all(dir.join("f")).unwrap();
+    let old = write(&dir.join("f").join("nordvpn.txt"), b"asli");
+    let other = write(&dir.join("f").join("ada.txt"), b"lain");
+    let new = dir.join("f").join("NordVPN baru.txt");
+    let names = || {
+        let mut all: Vec<String> = std::fs::read_dir(dir.join("f")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        all.sort();
+        all
+    };
+    {
+        let (ws, cx) = start_in(data.clone(), vec![old.clone()], cx);
+        cx.simulate_input("1");
+        cx.simulate_keystrokes("ctrl-s");
+        cx.simulate_input("2");
+        cx.run_until_parked();
+        ws.update_in(cx, |ws, window, cx| {
+            ws.pin_file(&old, cx);
+            ws.show_folder(dir.join("f"), window, cx);
+        });
+        cx.run_until_parked();
+        let name = |path: &Path, pinned, to: &str, cx: &mut VisualTestContext| {
+            let side = ws.read_with(cx, |ws, _| ws.sidebar.clone().unwrap());
+            side.update_in(cx, |s, window, cx| s.start(Job::Rename { path: path.into(), pinned }, window, cx));
+            cx.run_until_parked();
+            cx.simulate_input(to);
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+        };
+        // a taken name changes nothing, and escape gives up
+        name(&old, false, "ada", cx);
+        assert_eq!(names(), ["ada.txt", "nordvpn.txt"]);
+        cx.simulate_keystrokes("escape");
+        // the ending was not selected
+        name(&old, true, "NordVPN baru", cx);
+        assert_eq!(names(), ["NordVPN baru.txt", "ada.txt"]);
+        assert_eq!(titles(&ws, cx), ["NordVPN baru.txt"]);
+        assert!(dirty(&ws, cx));
+        assert!(!crate::history::list(&crate::history::dir(), &new).is_empty());
+        assert!(crate::history::list(&crate::history::dir(), &old).is_empty());
+        // the keyboard is back in the text, and saving writes the new file only
+        cx.simulate_input("3");
+        cx.simulate_keystrokes("ctrl-s");
+        cx.run_until_parked();
+        assert_eq!(names(), ["NordVPN baru.txt", "ada.txt"]);
+        assert_eq!(std::fs::read(&new).unwrap(), b"123asli");
+        cx.simulate_input("4");
+        cx.run_until_parked();
+        // only its case
+        name(&new, false, "nordvpn BARU", cx);
+        assert_eq!(names(), ["ada.txt", "nordvpn BARU.txt"]);
+        assert!(cx.simulate_close());
+    }
+    let (ws, cx) = start_in(data, vec![], cx);
+    assert_eq!((titles(&ws, cx), text(&ws, cx)), (vec!["nordvpn BARU.txt".into()], "1234asli".into()));
+    assert!(ws.read_with(cx, |ws, _| ws.session.state.pinned == [dir.join("f").join("nordvpn BARU.txt")] && ws.session.state.recent[0].ends_with("nordvpn BARU.txt")));
+    let side = ws.read_with(cx, |ws, _| ws.sidebar.clone().unwrap());
+    side.update_in(cx, |s, window, cx| s.start(Job::New(dir.join("f")), window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("catatan");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(names(), ["ada.txt", "catatan.txt", "nordvpn BARU.txt"]);
+    assert_eq!(titles(&ws, cx).last().unwrap(), "catatan.txt");
+    assert_eq!(std::fs::read(&other).unwrap(), b"lain");
+}

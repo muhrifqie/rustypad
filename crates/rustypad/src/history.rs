@@ -63,6 +63,25 @@ pub fn list(root: &Path, path: &Path) -> Vec<Version> {
     all
 }
 
+/// The versions go with a file to its new name, to those an earlier file of that name left.
+pub fn follow(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
+    let (old, new) = (folder(root, from), folder(root, to));
+    if old == new || !old.exists() {
+        return Ok(());
+    }
+    if !new.exists() {
+        return std::fs::rename(old, new);
+    }
+    for version in list(root, from) {
+        let mut at = version.at;
+        while new.join(format!("{at}.txt")).exists() {
+            at += 1;
+        }
+        std::fs::rename(version.file, new.join(format!("{at}.txt")))?;
+    }
+    std::fs::remove_dir(old)
+}
+
 /// Adds what the file held `before` this save (someone else may have changed it since the last one) and what it holds
 /// now. A text equal to the newest version adds nothing.
 pub fn keep(root: &Path, path: &Path, before: Option<(String, u64)>, after: &str, at: u64) -> io::Result<()> {
@@ -184,6 +203,20 @@ mod history_tests {
             assert_eq!(list(&root, Path::new("d:/A.TXT")).len(), 4);
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn versions_follow_a_new_name() {
+        let root = root("follow");
+        let (a, b, big) = (Path::new("/x/a.txt"), Path::new("/x/b.txt"), Path::new("/x/A.txt"));
+        keep(&root, a, None, "satu", 10).unwrap();
+        keep(&root, b, None, "lama", 10).unwrap();
+        follow(&root, a, b).unwrap();
+        assert_eq!((texts(&root, a).len(), texts(&root, b).len()), (0, 2));
+        follow(&root, b, a).unwrap();
+        follow(&root, a, if cfg!(windows) { big } else { a }).unwrap();
+        assert_eq!(texts(&root, a).len(), 2);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

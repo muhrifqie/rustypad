@@ -93,6 +93,8 @@ pub struct EditorTab {
     dirty: bool,
     /// Counts the changes of the text.
     edits: u64,
+    /// Writes to disk that have not come back.
+    saving: usize,
     /// The unsaved text's name in the data folder, and the change it was last written at.
     backup: Option<String>,
     backed_up: Option<u64>,
@@ -311,6 +313,7 @@ impl EditorTab {
             saved,
             dirty: false,
             edits: 0,
+            saving: 0,
             backup: None,
             backed_up: None,
             search: TabSearch { query: None, hits: Vec::new(), at: None, marks, here: None, here_mark, ruler, shown: false, then: None, task: None },
@@ -347,6 +350,23 @@ impl EditorTab {
     pub fn rename(&mut self, name: String, cx: &mut Context<Self>) {
         self.name = Some(name.into()).filter(|n: &SharedString| !n.is_empty() && *n != self.own_title());
         cx.notify();
+    }
+
+    /// The same file under another name: nothing of the text changes.
+    pub fn moved(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let old = self.language();
+        self.path = Some(path);
+        let new = self.language();
+        if new != old {
+            self.state.update(cx, |s, cx| s.set_highlighter(new, cx));
+            self.mark_notes(cx);
+        }
+        self.name = self.name.take().filter(|n| *n != self.own_title());
+        cx.notify();
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving > 0
     }
 
     pub fn own_title(&self) -> SharedString {
@@ -653,6 +673,7 @@ impl EditorTab {
         let text = self.state.read(cx).text().clone();
         let format = self.format;
         let history = Settings::get(cx).keep_history;
+        self.saving += 1;
         let job = cx.background_executor().spawn(async move {
             let whole = text.to_string();
             let before = history.then(|| Some((document::load(&path).ok()?.decoded.text, history::written_at(&path)?))).flatten();
@@ -666,6 +687,7 @@ impl EditorTab {
         });
         cx.spawn(async move |this, cx| {
             let (path, text, done) = job.await;
+            let _ = this.update(cx, |this, _| this.saving -= 1);
             let (format, stamp) = done.map_err(|e| document::io_message(&e))?;
             let note = this.update(cx, |this, cx| {
                 let was = this.format.encoding;

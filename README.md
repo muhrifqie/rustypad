@@ -53,6 +53,10 @@ Tulis `kopi 2 x 15.000` lalu tekan F9, hasilnya ditulis di belakangnya: `= 30.00
 
 Tekan Ctrl+Alt+O untuk membuat sampai 10 email sementara sekaligus lewat [WaroengMail](https://waroengmail.com). Semuanya dipantau bersamaan selama 15 menit, dan kodenya muncul di baris masing-masing, juga saat jendelanya ditutup. Email di dalam teks juga bisa dicek: pilih atau klik kanan barisnya, lalu **Cek kode**. Link verifikasi di isi email jadi tombol sendiri, dan **Buka email** membuka email lengkapnya di browser. Inbox WaroengMail bisa dibaca siapa pun yang tahu alamatnya, jadi jangan dipakai untuk akun penting.
 
+### Panel folder
+
+Tekan Ctrl+B, lalu klik kanan sebuah berkas: sematkan di atas, ganti nama, gandakan, buat berkas baru, atau hapus ke Recycle Bin. Tab yang terbuka, isi yang belum disimpan, dan riwayat versinya ikut ke nama baru. Nama yang sudah dipakai berkas lain ditolak, tidak ditimpa.
+
 ### Perintah AI
 
 Pilih teks, tekan Ctrl+I, lalu tulis maunya: "urutkan dari termurah", "rapikan", "jadikan tabel". Hasilnya tampil dulu sebelum mengganti teks. Bisa memakai GLM dengan key sendiri, atau Claude dan Codex yang sudah terpasang di PC. Password yang dikenali diganti penanda sebelum dikirim.
@@ -120,6 +124,7 @@ Tekan F1 di aplikasi untuk panduan bergambar.
 | Ctrl+Alt+U | Akun dan sinkron |
 | Ctrl+P | Lompat ke tab atau berkas |
 | Ctrl+B | Panel folder |
+| F2 di atas berkas di panel | Ganti nama berkas |
 | Ctrl+W | Tutup tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Pindah tab |
 | Ctrl+Shift+W | Buka lagi tab yang ditutup |

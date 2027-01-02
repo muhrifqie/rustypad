@@ -68,6 +68,9 @@ pub struct State {
     /// The folder in the panel at the left, and whether that is open.
     pub folder: Option<PathBuf>,
     pub folder_open: bool,
+    /// The files kept at the top of that panel, and whether its files are sorted by when they changed.
+    pub pinned: Vec<PathBuf>,
+    pub folder_by_time: bool,
     pub window: Option<SavedWindow>,
     pub find: Options,
     pub tabs: Vec<SavedTab>,
@@ -120,6 +123,8 @@ mod tests {
             recent: vec![r"D:\a\b.txt".into()],
             folder: Some(r"D:\a".into()),
             folder_open: true,
+            pinned: vec![r"D:\a\c.txt".into()],
+            folder_by_time: true,
             tabs: vec![
                 SavedTab {
                     path: Some(r"D:\a b\catatan.txt".into()),

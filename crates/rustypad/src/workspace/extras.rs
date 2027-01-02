@@ -8,13 +8,13 @@ use gpui_kit::*;
 use inal_panes::{ItemId, PaneId, SplitDirection};
 use inal_ui::Settings;
 
-use super::{After, Workspace, file_name};
+use super::{After, PopupKind, Workspace, file_name};
 use crate::document::{self, Stamp, same_path};
 use crate::extras::{self, Extract};
 use crate::palette::Entry;
 use crate::preview::{Preview, PreviewItem};
 use crate::rename::Rename;
-use crate::sidebar::{self, Sidebar, SidebarEvent};
+use crate::sidebar::{self, Job, Sidebar, SidebarEvent};
 use crate::sound::Tone;
 use crate::tab::{EditorTab, Veil, veiled};
 use crate::{clips, history, keys, notice};
@@ -72,9 +72,9 @@ impl Workspace {
         recent.retain(|p| !same_path(p, path));
         recent.insert(0, path.to_path_buf());
         recent.truncate(RECENT_KEPT);
-        let recent = recent.clone();
+        let (recent, pinned) = (recent.clone(), self.session.state.pinned.clone());
         if let Some(side) = &self.sidebar {
-            side.update(cx, |s, cx| s.set_recent(recent, cx));
+            side.update(cx, |s, cx| s.set_lists(recent, pinned, cx));
         }
         self.remember_soon(cx);
     }
@@ -125,11 +125,24 @@ impl Workspace {
 
     pub(super) fn open_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.session.state;
-        let (root, recent) = (state.folder.clone(), state.recent.clone());
-        let side = cx.new(|cx| Sidebar::new(root, recent, cx));
+        let (root, recent, pinned, by_time) = (state.folder.clone(), state.recent.clone(), state.pinned.clone(), state.folder_by_time);
+        let side = cx.new(|cx| Sidebar::new(root, recent, pinned, by_time, window, cx));
         cx.subscribe_in(&side, window, |this, side, e: &SidebarEvent, window, cx| match e {
             SidebarEvent::Open(path) => this.open_paths(vec![path.clone()], window, cx),
             SidebarEvent::Close => this.toggle_sidebar(window, cx),
+            SidebarEvent::Menu(at) => this.open_popup(PopupKind::Side(*at), window, cx),
+            SidebarEvent::Done => this.focus_editor(window, cx),
+            SidebarEvent::ByTime(on) => {
+                this.session.state.folder_by_time = *on;
+                this.remember_soon(cx);
+            }
+            SidebarEvent::Named(job, name) => {
+                let done = match job {
+                    Job::Rename { path, .. } => this.rename_file(path, name, cx),
+                    Job::New(dir) => this.create_file(dir, name, window, cx),
+                };
+                side.update(cx, |s, cx| s.named(done, window, cx));
+            }
             SidebarEvent::LeaveFolder => {
                 this.session.state.folder = None;
                 side.update(cx, |s, cx| s.set_root(None, cx));
@@ -209,7 +222,8 @@ impl Workspace {
     /// Once per change: one that failed waits for the next.
     fn save_by_itself(&mut self, tab: Entity<EditorTab>, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let (id, edits) = (tab.entity_id(), tab.read(cx).edits());
-        if !Settings::get(cx).auto_save || !tab.read(cx).is_dirty() {
+        // (the file may have got another name since it was looked at)
+        if !Settings::get(cx).auto_save || !tab.read(cx).is_dirty() || tab.read(cx).path() != Some(&path) {
             return;
         }
         match self.resting.get(&id) {

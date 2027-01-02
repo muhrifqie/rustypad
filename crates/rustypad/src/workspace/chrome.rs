@@ -76,6 +76,8 @@ pub(crate) enum PopupKind {
     Tab { pane: PaneId, item: ItemId, at: Point<Pixels> },
     /// The text's own menu, at the pointer as well.
     Text(Point<Pixels>),
+    /// A row of the folder panel.
+    Side(Point<Pixels>),
 }
 
 pub(crate) struct Popup {
@@ -132,6 +134,7 @@ impl Workspace {
             (PopupKind::Text(_), Some(tab)) => self.mails_here(&tab, cx),
             _ => Vec::new(),
         };
+        let side_on = self.sidebar.as_ref().and_then(|s| s.read(cx).target());
         let menu = PopupMenu::build(window, cx, |m, window, cx| {
             let m = m.action_context(editor.clone()).min_w(ui(200.));
             match kind {
@@ -320,6 +323,10 @@ impl Workspace {
                     })
                 }
                 PopupKind::StatusEol => eol_items(m, format, &weak),
+                PopupKind::Side(_) => match &side_on {
+                    Some(on) => self.side_menu(m, on.clone(), &weak),
+                    None => m,
+                },
                 PopupKind::Tabs(_) => tabs.into_iter().fold(m.max_w(ui(360.)).max_h(ui(420.)).scrollable(true), |m, (pane, item, title, active)| {
                     let weak = weak.clone();
                     m.item(PopupMenuItem::new(title).checked(active).on_click(move |_, window, cx| {
@@ -454,7 +461,7 @@ impl Workspace {
     /// The menus that open at the pointer.
     pub(super) fn render_pointer_popup(&self, cx: &App) -> Option<AnyElement> {
         let popup = self.popup.as_ref()?;
-        let (PopupKind::Tabs(at) | PopupKind::Text(at) | PopupKind::Tab { at, .. }) = popup.kind else { return None };
+        let (PopupKind::Tabs(at) | PopupKind::Text(at) | PopupKind::Side(at) | PopupKind::Tab { at, .. }) = popup.kind else { return None };
         let menu = enter("popup", div().occlude().child(popup.menu.clone()), Enter::Down, cx);
         Some(deferred(anchored().position(at).snap_to_window_with_margin(ui(8.)).child(menu)).with_priority(1).into_any_element())
     }
