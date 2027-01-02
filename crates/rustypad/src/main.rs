@@ -5,6 +5,8 @@
 mod accounts;
 mod ai;
 mod ai_popup;
+mod mail;
+mod mail_popup;
 mod ai_tools;
 mod api;
 mod block;
@@ -241,6 +243,8 @@ fn open_main_window(files: Vec<PathBuf>, requests: UnboundedReceiver<Vec<PathBuf
         ..base
     };
     scroll::take_over();
+    // goes on waiting for codes after a restart
+    mail::desk(cx);
     let opening = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| {
             let mut ws = workspace::Workspace::new(files, session, window, cx);

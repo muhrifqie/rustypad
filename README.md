@@ -49,6 +49,10 @@ Teks berpemisah `|`, tab, `;`, `,`, atau `:` tampil sebagai tabel. Salin satu ko
 
 Tulis `kopi 2 x 15.000` lalu tekan F9, hasilnya ditulis di belakangnya: `= 30.000`. Persen juga bisa: `Rp1.500.000 - 10%`. Pilih beberapa baris berakhiran angka untuk melihat jumlahnya.
 
+### Email OTP
+
+Tekan Ctrl+Alt+O untuk membuat sampai 10 email sementara sekaligus lewat [WaroengMail](https://waroengmail.com). Semuanya dipantau bersamaan selama 15 menit, dan kodenya muncul di baris masing-masing, juga saat jendelanya ditutup. Inbox WaroengMail bisa dibaca siapa pun yang tahu alamatnya, jadi jangan dipakai untuk akun penting.
+
 ### Perintah AI
 
 Pilih teks, tekan Ctrl+I, lalu tulis maunya: "urutkan dari termurah", "rapikan", "jadikan tabel". Hasilnya tampil dulu sebelum mengganti teks. Bisa memakai GLM dengan key sendiri, atau Claude dan Codex yang sudah terpasang di PC. Password yang dikenali diganti penanda sebelum dikirim.
@@ -133,6 +137,7 @@ Tekan F1 di aplikasi untuk panduan bergambar.
 | Ctrl+Alt+X / Ctrl+Alt+L | Mode sensor / Kunci tab |
 | F11 / Ctrl+Alt+T | Mode fokus / Selalu di atas |
 | Ctrl+I | Perintah AI |
+| Ctrl+Alt+O | Email OTP |
 | Ctrl+Alt+I | Statistik teks |
 | Ctrl++ / Ctrl+- / Ctrl+0 | Ukuran huruf |
 | Ctrl+Shift+P | Semua perintah |

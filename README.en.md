@@ -34,6 +34,7 @@ Since 0.4.0, new versions are announced in the status bar and installed with one
 - **Table mode.** Text separated by `|`, tab, `;`, `,` or `:` shows as a table with copyable columns.
 - **Sums in the text.** Write `coffee 2 x 15.000` and press F9 to get `= 30.000` behind it. Numbers are Indonesian: dots for thousands, a comma for decimals.
 - **Checklists, printing and random passwords.**
+- **Email codes.** Ctrl+Alt+O makes up to 10 throwaway addresses at once through [WaroengMail](https://waroengmail.com) and watches them together for 15 minutes; each code shows up next to its address. Anyone who knows an address can read its inbox, so don't use them for accounts that matter.
 - **AI commands.** Select text, press Ctrl+I and say what you want: "sort by price", "make it a table". The result is shown before it replaces anything. Works with GLM (your own key) or with Claude and Codex if installed. Recognised passwords are swapped for markers before sending. You can also ask questions about the text, or use local tools: the AI only picks the steps and the text never leaves the PC. See the [guide](docs/ai.md) (in Indonesian).
 - **Local API.** Scripts on the same PC can read and change tabs, take the next account from a list, or run the text tools over HTTP. Off by default and protected by a token. See the [guide](docs/api.md) (in Indonesian).
 - **Covered passwords.** Ctrl+Alt+X hides passwords on screen, for example while sharing it. They can still be copied.
@@ -79,6 +80,7 @@ Press F1 in the app for a visual guide.
 | Ctrl+Alt+X / Ctrl+Alt+L | Cover passwords / Lock tab |
 | F11 / Ctrl+Alt+T | Focus mode / Always on top |
 | Ctrl+I | AI command |
+| Ctrl+Alt+O | Email codes |
 | Ctrl+Alt+I | Text statistics |
 | Ctrl++ / Ctrl+- / Ctrl+0 | Text size |
 | Ctrl+Shift+P | All commands |

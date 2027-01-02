@@ -11,6 +11,7 @@ use crate::prefs::{EditFile, Prefs, PrefsItem};
 use crate::notes::Status;
 use crate::palette::{Entry, Palette, PaletteEvent};
 use crate::ai_popup::{self, AiEvent, AiPopup};
+use crate::mail_popup::{MailEvent, MailPopup};
 use crate::share_popup::{Goods, ShareClosed, SharePopup};
 use crate::text_tools::Tool;
 
@@ -99,6 +100,7 @@ impl Workspace {
             let _ = (this, window, cx);
         }))
         .on_action(cx.listener(|this, _: &keys::AskAi, window, cx| this.open_ai(window, cx)))
+        .on_action(cx.listener(|this, _: &keys::ShowMail, window, cx| this.open_mail(window, cx)))
         .on_action(cx.listener(|this, _: &keys::CheckUpdate, window, cx| this.step_update(window, cx)))
         .on_action(cx.listener(|this, _: &keys::ToggleBookmark, window, cx| {
             if let Some(tab) = this.active_tab(cx).filter(|_| this.in_text(window, cx)) {
@@ -198,6 +200,7 @@ impl Workspace {
             action("Simpan pilihan jadi teks cepat…", "Edit", "", Box::new(keys::KeepQuick)),
             action("Sisipkan tanggal dan jam", "Edit", "f5", Box::new(keys::InsertDate)),
             action("Perintah AI…", "Alat teks", "ctrl-i", Box::new(keys::AskAi)),
+            action("Email OTP: buat email dan tunggu kode…", "Alat teks", "ctrl-alt-o", Box::new(keys::ShowMail)),
             action("Centang daftar", "Edit", "ctrl-enter", Box::new(keys::ToggleCheck)),
             action("Buat password acak", "Edit", "ctrl-alt-g", Box::new(keys::MakePassword)),
             action("Cek pembaruan", "Bantuan", "", Box::new(keys::CheckUpdate)),
@@ -383,6 +386,54 @@ impl Workspace {
             cx.notify();
         });
         self.ai = Some((popup, sub));
+        cx.notify();
+    }
+
+    /// The popup with throwaway addresses and their codes.
+    fn open_mail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mail.is_some() {
+            return;
+        }
+        (self.palette, self.guide) = (None, None);
+        let popup = cx.new(|cx| MailPopup::new(window, cx));
+        let sub = cx.subscribe_in(&popup, window, |this, _, e: &MailEvent, window, cx| {
+            match e {
+                MailEvent::Close => {}
+                MailEvent::Write(lines) => {
+                    if this.active_tab(cx).is_none_or(|t| t.read(cx).is_locked()) {
+                        this.new_tab(window, cx);
+                    }
+                    if let Some(tab) = this.active_tab(cx) {
+                        tab.update(cx, |t, cx| {
+                            // on lines of their own, below the one with the caret
+                            let (at, new) = {
+                                let s = t.state.read(cx);
+                                let (text, caret) = (s.text().to_string(), s.selected_range().end);
+                                let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+                                let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+                                let end = if text[..end].ends_with('\r') { end - 1 } else { end };
+                                (end.max(start), if end > start { format!("\n{}", lines.trim_end()) } else { lines.trim_end().to_string() })
+                            };
+                            let caret = at + new.len();
+                            t.swap(at..at, new, caret..caret, window, cx);
+                        });
+                    }
+                }
+                MailEvent::Read(letter) => {
+                    this.new_tab(window, cx);
+                    if let Some(tab) = this.active_tab(cx) {
+                        tab.update(cx, |t, cx| {
+                            t.rename("Email masuk".into(), cx);
+                            t.fill(letter.clone(), window, cx);
+                        });
+                    }
+                }
+            }
+            this.mail = None;
+            this.focus_editor(window, cx);
+            cx.notify();
+        });
+        self.mail = Some((popup, sub));
         cx.notify();
     }
 

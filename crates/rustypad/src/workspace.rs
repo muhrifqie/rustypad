@@ -122,6 +122,7 @@ pub struct Workspace {
     pub(crate) prefs: Option<(Entity<Prefs>, Subscription)>,
     share: Option<(Entity<crate::share_popup::SharePopup>, Subscription)>,
     ai: Option<(Entity<crate::ai_popup::AiPopup>, Subscription)>,
+    mail: Option<(Entity<crate::mail_popup::MailPopup>, Subscription)>,
     rename: Option<(Entity<crate::rename::Rename>, Subscription)>,
     pub(crate) hub: Entity<crate::account::Hub>,
     account: Option<(Entity<crate::account_popup::AccountPopup>, Subscription)>,
@@ -216,6 +217,7 @@ impl Workspace {
             prefs: None,
             share: None,
             ai: None,
+            mail: None,
             rename: None,
             hub,
             account: None,
@@ -1398,6 +1400,7 @@ impl Render for Workspace {
             .children(self.guide.as_ref().map(|(g, _)| g.clone()))
             .children(self.share.as_ref().map(|(s, _)| s.clone()))
             .children(self.ai.as_ref().map(|(s, _)| s.clone()))
+            .children(self.mail.as_ref().map(|(s, _)| s.clone()))
             .children(self.account.as_ref().map(|(a, _)| a.clone()))
             .children(popup)
             .when_some(toasts, |d, t| d.child(t))

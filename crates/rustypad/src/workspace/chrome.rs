@@ -270,7 +270,7 @@ impl Workspace {
                         })
                     }),
                 PopupKind::Tools => {
-                    let m = m.entry("Perintah AI…", Box::new(keys::AskAi), &editor).entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).entry("Panduan pintasan…", Box::new(keys::ShowGuide), &editor).entry("Ambil akun berikutnya", Box::new(keys::TakeAccount), &editor).entry("Cari akun dobel", Box::new(keys::FindDoubles), &editor).separator();
+                    let m = m.entry("Perintah AI…", Box::new(keys::AskAi), &editor).entry("Email OTP…", Box::new(keys::ShowMail), &editor).entry("Semua perintah…", Box::new(keys::CommandPalette), &editor).entry("Panduan pintasan…", Box::new(keys::ShowGuide), &editor).entry("Ambil akun berikutnya", Box::new(keys::TakeAccount), &editor).entry("Cari akun dobel", Box::new(keys::FindDoubles), &editor).separator();
                     let m = m.entry("Statistik teks", Box::new(keys::TextStats), &editor);
                     let lists = weak.clone();
                     let m = m.submenu("Ambil daftar ke tab baru", window, cx, move |m, _, _| {
@@ -632,6 +632,7 @@ impl Workspace {
             .child(button("save-all", IconName::SaveAll, "Simpan semua", Some("ctrl-alt-s"), Box::new(keys::SaveAll)).disabled(!can_save_all))
             .child(button("share", IconName::ExternalLink, "Bagikan lewat tautan", Some("ctrl-alt-b"), Box::new(keys::Share)))
             .child(button("ai", IconName::Sparkles, "Perintah AI", Some("ctrl-i"), Box::new(keys::AskAi)))
+            .child(button("mail", IconName::Mail, "Email OTP", Some("ctrl-alt-o"), Box::new(keys::ShowMail)))
             .child(button("close", IconName::SquareX, "Tutup tab", Some("ctrl-w"), Box::new(keys::CloseTab)))
             .child(line())
             .child(button("cut", IconName::Scissors, "Potong", Some("ctrl-x"), Box::new(Cut)))

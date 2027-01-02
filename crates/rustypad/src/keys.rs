@@ -17,7 +17,7 @@ actions!(
         ShowHistory, CompareWith, FindDoubles, Share, TakeAccount,
         QuickJump, ClipHistory, QuickTexts, KeepQuick, ToggleSidebar, ToggleFocus, ToggleOnTop, TogglePreview, ToggleVeil, ToggleLock,
         ToggleMinimap, InsertDate, TextStats, DuplicateTab, ShowAccount,
-        ToggleCheck, MakePassword, Print, CheckUpdate, RenewApiToken, AskAi
+        ToggleCheck, MakePassword, Print, CheckUpdate, RenewApiToken, AskAi, ShowMail
     ]
 );
 
@@ -79,6 +79,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f11", ToggleFocus, ctx),
         KeyBinding::new("ctrl-alt-k", Print, ctx),
         KeyBinding::new("ctrl-i", AskAi, ctx),
+        KeyBinding::new("ctrl-alt-o", ShowMail, ctx),
         KeyBinding::new("f5", InsertDate, text),
         KeyBinding::new("ctrl-enter", ToggleCheck, text),
         KeyBinding::new("ctrl-alt-g", MakePassword, text),
