@@ -389,6 +389,12 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Looks for the codes of addresses that stand in a text.
+    pub(super) fn check_mail(&mut self, emails: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_mail(window, cx);
+        crate::mail::desk(cx).update(cx, |d, cx| d.check(emails, cx));
+    }
+
     /// The popup with throwaway addresses and their codes.
     fn open_mail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mail.is_some() {

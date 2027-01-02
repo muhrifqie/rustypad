@@ -128,6 +128,10 @@ impl Workspace {
             }
             _ => None,
         };
+        let mails = match (kind, self.active_tab(cx)) {
+            (PopupKind::Text(_), Some(tab)) => self.mails_here(&tab, cx),
+            _ => Vec::new(),
+        };
         let menu = PopupMenu::build(window, cx, |m, window, cx| {
             let m = m.action_context(editor.clone()).min_w(ui(200.));
             match kind {
@@ -187,6 +191,21 @@ impl Workspace {
                     .entry("Tandai mati", Box::new(keys::MarkDead), &editor)
                     .entry("Tandai aktif", Box::new(keys::MarkActive), &editor),
                 PopupKind::Text(_) => m
+                    .when(!mails.is_empty(), |m| {
+                        let label = match &mails[..] {
+                            [one] if !crate::tab::veiled(cx) => format!("Cek kode {one}"),
+                            all => format!("Cek kode {} email", all.len()),
+                        };
+                        let weak = weak.clone();
+                        m.max_w(ui(360.)).item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                            let (weak, mails) = (weak.clone(), mails.clone());
+                            // (the menu gives the focus back to the text first)
+                            window.defer(cx, move |window, cx| {
+                                weak.update(cx, |this, cx| this.check_mail(mails, window, cx)).ok();
+                            });
+                        }))
+                        .separator()
+                    })
                     .entry("Urungkan", Box::new(Undo), &editor)
                     .entry("Ulangi", Box::new(Redo), &editor)
                     .separator()

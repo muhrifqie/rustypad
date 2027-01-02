@@ -13,7 +13,7 @@ use super::{EditorTab, Workspace};
 use crate::smart::{self, Findings};
 use crate::sound::Tone;
 use crate::text_tools::Tool;
-use crate::{history, keys, notice};
+use crate::{history, keys, mail, notice};
 
 const HEIGHT: f32 = 26.;
 const LONGEST_LINE: usize = 4_000;
@@ -32,6 +32,7 @@ enum Act {
     Tool(Tool),
     Copy { what: String, text: String },
     Link(String),
+    Mail(Vec<String>),
 }
 
 struct Hint {
@@ -61,6 +62,33 @@ impl Workspace {
                 });
             })
         });
+    }
+
+    /// The addresses that WaroengMail can look into: in the selection, else on the lines it touches.
+    pub(super) fn mails_here(&self, tab: &Entity<EditorTab>, cx: &mut App) -> Vec<String> {
+        let found = {
+            let tab = tab.read(cx);
+            let state = tab.state.read(cx);
+            let text = state.text();
+            if tab.is_table() {
+                return Vec::new();
+            }
+            let chosen: Vec<_> = state.selections().into_iter().map(|(r, _)| r).collect();
+            if chosen.iter().map(|r| r.len()).sum::<usize>() > LONGEST_SUM {
+                return Vec::new();
+            }
+            let inside = chosen.iter().map(|r| text.slice(r.clone()).to_string()).collect::<Vec<_>>().join("\n");
+            let inside = mail::addresses_in(&inside);
+            if inside.is_empty() {
+                let mut rows: Vec<_> = chosen.iter().flat_map(|r| text.offset_to_point(r.start).row..=text.offset_to_point(r.end).row).collect();
+                rows.dedup();
+                let lines = rows.into_iter().map(|r| text.slice_line(r)).filter(|l| l.len() <= LONGEST_LINE).map(|l| l.to_string());
+                mail::addresses_in(&lines.collect::<Vec<_>>().join("\n"))
+            } else {
+                inside
+            }
+        };
+        mail::desk(cx).update(cx, |d, cx| d.ours(found, cx))
     }
 
     fn hints_for(&self, tab: &EditorTab, cx: &App) -> Vec<Hint> {
@@ -122,6 +150,7 @@ impl Workspace {
             }
             Act::Tool(tool) => self.run_tool(*tool, window, cx),
             Act::Link(url) => cx.open_url(url),
+            Act::Mail(emails) => self.check_mail(emails.clone(), window, cx),
             Act::Copy { what, text } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 notice::say(format!("{what} disalin"), Tone::Copy, cx);
@@ -133,9 +162,14 @@ impl Workspace {
         let tab = self.active_tab(cx).filter(|_| Settings::get(cx).smart_hints)?;
         self.look_again(&tab, cx);
         let p = *Theme::get(cx).palette();
+        let mails = self.mails_here(&tab, cx);
         let tab = tab.read(cx);
         let changed = tab.changed_at().map(|at| format!("Diubah {}", smart::ago(at, history::now(), history::offset())));
-        let hints = self.hints_for(tab, cx);
+        let mut hints = self.hints_for(tab, cx);
+        if !mails.is_empty() {
+            let label = if mails.len() == 1 { "Cek kode".to_string() } else { format!("Cek kode {} email", mails.len()) };
+            hints.insert(0, Hint { glyph: IconName::Mail, label, act: Act::Mail(mails) });
+        }
         let chip = |id: ElementId| {
             div().id(id).flex().flex_none().items_center().gap(ui(5.)).h(ui(20.)).px(ui(7.)).rounded(ui(5.)).cursor_pointer().hover(move |s| s.bg(p.hover).text_color(p.text))
         };

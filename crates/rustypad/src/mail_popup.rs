@@ -27,8 +27,11 @@ pub enum MailEvent {
 pub struct MailPopup {
     focus: FocusHandle,
     scroll: ScrollHandle,
+    menu_scroll: ScrollHandle,
     desk: Entity<Desk>,
     count: usize,
+    /// The row of the open list of domains that the keys are on.
+    menu: Option<usize>,
     copied: Option<(String, Task<()>)>,
     /// The address, or with no name all of them, that one more click takes off the list.
     sure: Option<(Option<String>, Task<()>)>,
@@ -51,7 +54,7 @@ impl MailPopup {
         let subs = [cx.observe(&desk, |_, _, cx| cx.notify()), cx.observe_global::<Theme>(|_, cx| cx.notify())];
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        Self { focus, scroll: ScrollHandle::new(), desk, count: 1, copied: None, sure: None, reading: None, _subs: subs }
+        Self { focus, scroll: ScrollHandle::new(), menu_scroll: ScrollHandle::new(), desk, count: 1, menu: None, copied: None, sure: None, reading: None, _subs: subs }
     }
 
     fn later(cx: &mut Context<Self>, act: fn(&mut Self)) -> Task<()> {
@@ -109,36 +112,107 @@ impl MailPopup {
         float::button(id, label, false, true, cx).when(on, |d| d.border_color(p.accent).text_color(p.accent).bg(Hsla { a: 0.13, ..p.accent }))
     }
 
-    fn render_form(&self, p: &Palette, cx: &mut Context<Self>) -> Div {
-        let desk = self.desk.read(cx);
-        let (domains, chosen, making, ready, copy) = (desk.domains.clone(), desk.book.domain.clone(), desk.making, desk.ready(), desk.book.copy);
-        let failed = desk.error.is_some();
-        let pick = |domain: Option<String>| {
-            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                this.desk.update(cx, |d, cx| {
-                    d.book.domain = domain.clone();
-                    d.keep();
-                    cx.notify();
-                })
-            }
-        };
-        let mut chips = div().flex().flex_wrap().gap(ui(6.));
-        if domains.is_empty() {
-            chips = chips.child(div().h(ui(27.)).flex().items_center().text_color(p.text_secondary).child(if failed { "Daftar domain belum terbaca" } else { "Memuat domain…" }));
-        } else {
-            chips = chips.child(self.chip("any", "Campur", chosen.is_none(), cx).on_click(cx.listener(pick(None))));
-            for (i, domain) in domains.into_iter().enumerate() {
-                let on = chosen.as_ref() == Some(&domain);
-                chips = chips.child(self.chip(("domain", i), domain.clone(), on, cx).on_click(cx.listener(pick(Some(domain)))));
-            }
+    /// What the list of domains offers: a different one for each address, then each of them.
+    fn offers(&self, cx: &App) -> Vec<Option<String>> {
+        std::iter::once(None).chain(self.desk.read(cx).domains.iter().cloned().map(Some)).collect()
+    }
+
+    fn toggle_menu(&mut self, cx: &mut Context<Self>) {
+        let (offers, chosen) = (self.offers(cx), &self.desk.read(cx).book.domain);
+        self.menu = (self.menu.is_none() && offers.len() > 1).then(|| offers.iter().position(|o| o == chosen).unwrap_or(0));
+        cx.notify();
+    }
+
+    fn pick(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.menu = None;
+        if let Some(domain) = self.offers(cx).into_iter().nth(at) {
+            self.desk.update(cx, |d, cx| {
+                d.book.domain = domain;
+                d.keep();
+                cx.notify();
+            });
         }
+        cx.notify();
+    }
+
+    fn render_domains(&self, p: &Palette, view: Size<Pixels>, cx: &mut Context<Self>) -> Div {
+        const WIDE: f32 = 250.;
+        const MIXED: &str = "Campur (beda tiap email)";
+        let p = *p;
+        let desk = self.desk.read(cx);
+        let chosen = desk.book.domain.clone();
+        let label = match &chosen {
+            _ if desk.domains.is_empty() && desk.error.is_some() => "Daftar domain belum terbaca".to_string(),
+            _ if desk.domains.is_empty() => "Memuat domain…".into(),
+            Some(domain) => domain.clone(),
+            None => MIXED.into(),
+        };
+        let button = float::button("domains", "", false, true, cx)
+            .w(ui(WIDE))
+            .justify_between()
+            .when(self.menu.is_some(), |d| d.border_color(p.accent))
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(icon(IconName::ChevronDown, ui(13.), p.text_secondary))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(cx)));
+        let Some(at) = self.menu else { return div().child(button) };
+        let rows = self.offers(cx).into_iter().enumerate().map(|(i, offer)| {
+            let on = offer == chosen;
+            div()
+                .id(("domain", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(ui(28.))
+                .px(ui(9.))
+                .rounded(ui(5.))
+                .cursor_pointer()
+                .when(i == at, |d| d.bg(p.hover))
+                .hover(move |s| s.bg(p.hover))
+                .child(div().flex_1().min_w_0().truncate().child(offer.unwrap_or_else(|| MIXED.into())))
+                .when(on, |d| d.text_color(p.accent).child(icon(IconName::Check, ui(13.), p.accent)))
+                .on_click(cx.listener(move |this, _, _, cx| this.pick(i, cx)))
+        });
+        let list = div()
+            .id("domain-list")
+            .occlude()
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .track_scroll(&self.menu_scroll)
+            .mt(ui(4.))
+            .w(ui(WIDE))
+            .max_h(ui(300.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .p(ui(4.))
+            .rounded(ui(8.))
+            .border_1()
+            .border_color(p.divider)
+            .bg(Hsla { a: 1., ..p.card_bg })
+            .text_size(ui(TEXT))
+            .text_color(p.text)
+            .children(rows.collect::<Vec<_>>());
+        // a click anywhere else only closes the list
+        let around = div().w(view.width).h(view.height).occlude().on_any_mouse_down(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.menu = None;
+            cx.notify();
+        }));
+        div()
+            .child(button)
+            .child(deferred(anchored().position(point(px(0.), px(0.))).child(around)).with_priority(1))
+            .child(deferred(anchored().snap_to_window_with_margin(ui(8.)).child(list)).with_priority(2))
+    }
+
+    fn render_form(&self, p: &Palette, view: Size<Pixels>, cx: &mut Context<Self>) -> Div {
+        let desk = self.desk.read(cx);
+        let (making, ready, copy) = (desk.making, desk.ready(), desk.book.copy);
         let counts = div().flex().gap(ui(6.)).children(
             COUNTS.iter().map(|n| self.chip(("count", *n), n.to_string(), self.count == *n, cx).on_click(cx.listener(|this, _, _, cx| { this.count = *n; cx.notify(); }))).collect::<Vec<_>>(),
         );
-        let label = if making { "Membuat…".to_string() } else { format!("Buat {} email", self.count) };
+        let label = if making { "Memproses…".to_string() } else { format!("Buat {} email", self.count) };
         let title = |text: &'static str| div().flex_none().w(ui(64.)).h(ui(27.)).flex().items_center().text_color(p.text_secondary).child(text);
         card(p)
-            .child(div().flex().gap(ui(10.)).px(ui(14.)).pt(ui(12.)).child(title("Domain")).child(div().flex_1().min_w_0().child(chips)))
+            .child(div().flex().gap(ui(10.)).px(ui(14.)).pt(ui(12.)).child(title("Domain")).child(self.render_domains(p, view, cx)))
             .child(
                 div().flex().flex_wrap().items_center().gap(ui(10.)).px(ui(14.)).py(ui(12.)).child(title("Jumlah")).child(counts).child(div().flex_1()).child(
                     float::button("make", label, true, ready, cx).when(ready, |d| {
@@ -268,7 +342,7 @@ impl Render for MailPopup {
             .pb(ui(18.))
             .flex()
             .flex_col()
-            .child(self.render_form(&p, cx))
+            .child(self.render_form(&p, view, cx))
             .when_some(error, |d, e| d.child(div().flex_none().mt(ui(10.)).px(ui(14.)).py(ui(9.)).rounded(ui(8.)).border_1().border_color(p.danger).child(e)))
             .child(tools)
             .child(card(&p).children(rows).when(empty, |d| {
@@ -302,11 +376,22 @@ impl Render for MailPopup {
                 cx.stop_propagation();
                 cx.emit(MailEvent::Close);
             }))
-            .on_key_down(cx.listener(|_, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    cx.emit(MailEvent::Close);
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                let count = this.offers(cx).len();
+                match (e.keystroke.key.as_str(), this.menu) {
+                    ("escape", None) => cx.emit(MailEvent::Close),
+                    ("escape", _) => this.menu = None,
+                    ("down", None) => this.toggle_menu(cx),
+                    ("down", Some(at)) => this.menu = Some((at + 1) % count),
+                    ("up", Some(at)) => this.menu = Some((at + count - 1) % count),
+                    ("enter", Some(at)) => this.pick(at, cx),
+                    _ => return,
                 }
+                if let Some(at) = this.menu {
+                    this.menu_scroll.scroll_to_item(at);
+                }
+                cx.stop_propagation();
+                cx.notify();
             }))
             .child(div().occlude().on_any_mouse_down(|_, _, cx| cx.stop_propagation()).child(enter("mail-card", card, Enter::Down, cx)))
     }

@@ -167,6 +167,10 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_global::<crate::notice::Notice>(|_, cx| cx.notify()),
+            {
+                let desk = crate::mail::desk(cx);
+                cx.observe(&desk, |_, _, cx| cx.notify())
+            },
             cx.observe_global::<SettingsError>(|this, cx| {
                 if let Some(e) = cx.global::<SettingsError>().0.clone() {
                     this.toast("settings.toml tidak terbaca", e, true, cx);

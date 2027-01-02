@@ -18,6 +18,11 @@ pub const WATCH: u64 = 15 * 60_000;
 const EVERY: Duration = Duration::from_secs(4);
 const MOST: usize = 100;
 const LETTERS: usize = 20;
+/// Domains come and go: how old the list may be, and how soon to ask again after a failure.
+const FRESH: u64 = 10 * 60_000;
+const RETRY: u64 = 60_000;
+/// As many addresses of a text are looked into at once.
+const AT_ONCE: usize = 20;
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
@@ -71,7 +76,29 @@ pub struct Book {
     /// Empty is a different one for each address.
     pub domain: Option<String>,
     pub copy: bool,
+    /// Every domain that receives, as the service last told.
+    pub known: Vec<String>,
     pub addresses: Vec<Address>,
+}
+
+/// A domain the service receives for.
+pub struct Domain {
+    pub name: String,
+    /// Someone else's: it may stop at any time, so new addresses aren't made there.
+    pub community: bool,
+}
+
+/// The addresses in a text, whatever their domain.
+pub fn addresses_in(text: &str) -> Vec<String> {
+    static EMAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+").unwrap());
+    let mut all: Vec<String> = Vec::new();
+    for found in EMAIL.find_iter(text) {
+        let email = found.as_str().to_lowercase();
+        if !all.contains(&email) {
+            all.push(email);
+        }
+    }
+    all
 }
 
 /// A whole letter, to be read.
@@ -138,6 +165,8 @@ pub struct Desk {
     unreadable: bool,
     loaded: bool,
     watch: Option<Task<()>>,
+    /// When the domains may be asked for again.
+    stale_at: u64,
 }
 
 struct Held(Entity<Desk>);
@@ -163,7 +192,7 @@ pub fn desk(cx: &mut App) -> Entity<Desk> {
             });
         })
         .detach();
-        Desk { book: Book::default(), domains: Vec::new(), making: false, error: None, unreadable: false, loaded: false, watch: None }
+        Desk { book: Book::default(), domains: Vec::new(), making: false, error: None, unreadable: false, loaded: false, watch: None, stale_at: 0 }
     });
     cx.set_global(Held(desk.clone()));
     desk
@@ -184,50 +213,108 @@ impl Desk {
 
     /// The domains on offer, and one look into every inbox.
     pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.ask_domains(true, cx);
+        let all = self.book.addresses.iter().map(|a| a.token.clone()).collect();
+        cx.spawn(async move |this, cx| Self::look(&this, all, cx).await).detach();
+    }
+
+    /// Those of `emails` that the service receives for. An old list of domains is asked for anew.
+    pub fn ours(&mut self, emails: Vec<String>, cx: &mut Context<Self>) -> Vec<String> {
+        if !cfg!(test) && !emails.is_empty() && self.loaded && self.stale_at <= now() {
+            self.ask_domains(false, cx);
+        }
+        let known = &self.book.known;
+        emails.into_iter().filter(|e| e.rsplit_once('@').is_some_and(|(_, d)| known.iter().any(|k| k == d))).take(AT_ONCE).collect()
+    }
+
+    fn ask_domains(&mut self, aloud: bool, cx: &mut Context<Self>) {
+        self.stale_at = now() + RETRY;
         let job = cx.background_executor().spawn(async { real::domains() });
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(domains) => {
+                    Ok(all) => {
+                        this.stale_at = now() + FRESH;
+                        let known: Vec<_> = all.iter().map(|d| d.name.clone()).collect();
+                        let domains: Vec<_> = all.into_iter().filter(|d| !d.community).map(|d| d.name).collect();
+                        if this.book.known != known {
+                            this.book.known = known;
+                            this.keep();
+                        }
                         if this.book.domain.as_ref().is_some_and(|d| !domains.contains(d)) {
                             this.book.domain = None;
                         }
                         this.domains = domains;
                     }
-                    Err(e) => this.error = Some(e),
+                    Err(e) if aloud => this.error = Some(e),
+                    Err(_) => {}
                 }
                 cx.notify();
             });
         })
         .detach();
-        let all = self.book.addresses.iter().map(|a| a.token.clone()).collect();
-        cx.spawn(async move |this, cx| Self::look(&this, all, cx).await).detach();
+    }
+
+    /// Puts addresses of a text on top of the list and looks for their codes.
+    pub fn check(&mut self, emails: Vec<String>, cx: &mut Context<Self>) {
+        if !self.loaded || self.making || emails.is_empty() {
+            return;
+        }
+        let (mut top, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.book.addresses).into_iter().partition(|a| emails.contains(&a.email));
+        for a in &mut top {
+            a.until = now() + WATCH;
+        }
+        let new: Vec<String> = emails.into_iter().filter(|e| top.iter().all(|a| a.email != *e)).collect();
+        self.book.addresses = top.into_iter().chain(rest).collect();
+        if new.is_empty() {
+            self.keep();
+            self.start(cx);
+        } else if self.has_room(new.len()) {
+            self.take_in(cx.background_executor().spawn(async move { real::claim(&new) }), false, cx);
+        }
+        cx.notify();
+    }
+
+    fn has_room(&mut self, count: usize) -> bool {
+        let fits = self.book.addresses.len() + count <= MOST;
+        if !fits {
+            self.error = Some(format!("Daftarnya sudah penuh ({MOST} alamat). Hapus yang tidak dipakai dulu."));
+        }
+        fits
     }
 
     pub fn make(&mut self, count: usize, cx: &mut Context<Self>) {
         if !self.ready() {
             return;
         }
-        if self.book.addresses.len() + count > MOST {
-            self.error = Some(format!("Daftarnya sudah penuh ({MOST} alamat). Hapus yang tidak dipakai dulu."));
+        if !self.has_room(count) {
             return cx.notify();
         }
-        (self.making, self.error) = (true, None);
         let start = now() as usize;
         let wanted: Vec<String> =
             (0..count).map(|i| self.book.domain.clone().unwrap_or_else(|| self.domains[start.wrapping_add(i) % self.domains.len()].clone())).collect();
-        let job = cx.background_executor().spawn(async move { real::make(&wanted) });
+        self.take_in(cx.background_executor().spawn(async move { real::make(&wanted) }), true, cx);
+    }
+
+    fn take_in(&mut self, job: Task<(Vec<Address>, Option<String>)>, new: bool, cx: &mut Context<Self>) {
+        (self.making, self.error) = (true, None);
         cx.spawn(async move |this, cx| {
             let (made, error) = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.making = false;
                 this.error = error;
                 if !made.is_empty() {
-                    notice::say(format!("{} email dibuat", made.len()), Tone::Save, cx);
+                    if new {
+                        notice::say(format!("{} email dibuat", made.len()), Tone::Save, cx);
+                    }
+                    let tokens = made.iter().map(|a| a.token.clone()).collect();
                     this.book.addresses.splice(0..0, made);
                     this.keep();
                     this.start(cx);
+                    if !new {
+                        cx.spawn(async move |this, cx| Self::look(&this, tokens, cx).await).detach();
+                    }
                 }
                 cx.notify();
             });
@@ -328,7 +415,7 @@ mod real {
     use serde::Deserialize;
     use serde::de::DeserializeOwned;
 
-    use super::{Address, Book, Full, Letter, WATCH, now};
+    use super::{Address, Book, Domain, Full, Letter, WATCH, now};
     use crate::share::{Way, guard};
 
     const SERVICE: &str = "https://waroengmail.com";
@@ -338,6 +425,9 @@ mod real {
     }
 
     pub fn load() -> Result<Book, String> {
+        if cfg!(test) {
+            return Ok(Book::default());
+        }
         match std::fs::read(file()) {
             Ok(data) => {
                 let data = guard(&data, Way::Unlock).map_err(|e| format!("email.dat tidak bisa dibuka: {e}"))?;
@@ -364,6 +454,7 @@ mod real {
 
     fn say(e: ureq::Error) -> String {
         match e {
+            ureq::Error::StatusCode(400) => "WaroengMail menolak alamatnya: domainnya sudah tidak aktif, atau namanya tidak bisa dipakai.".into(),
             ureq::Error::StatusCode(404) => "Email ini sudah tidak ada di WaroengMail.".into(),
             ureq::Error::StatusCode(429) => "Terlalu banyak email dibuat. Tunggu satu menit.".into(),
             ureq::Error::StatusCode(code) => format!("WaroengMail menjawab dengan kesalahan {code}. Coba lagi nanti."),
@@ -376,10 +467,10 @@ mod real {
         serde_json::from_str(&text).map_err(|_| "Jawaban WaroengMail tidak dikenali".into())
     }
 
-    /// The service's own domains that receive right now. Those of others may stop at any time.
-    pub fn domains() -> Result<Vec<String>, String> {
+    /// The domains that receive right now.
+    pub fn domains() -> Result<Vec<Domain>, String> {
         #[derive(Deserialize)]
-        struct Domain {
+        struct Told {
             name: String,
             #[serde(default)]
             community: bool,
@@ -388,28 +479,36 @@ mod real {
         }
         #[derive(Deserialize)]
         struct Answer {
-            details: Vec<Domain>,
+            details: Vec<Told>,
         }
         let answer: Answer = take(agent().get(format!("{SERVICE}/api/domains")).call())?;
-        Ok(answer.details.into_iter().filter(|d| !d.community && d.live != Some(false)).map(|d| d.name).collect())
+        Ok(answer.details.into_iter().filter(|d| d.live != Some(false)).map(|d| Domain { name: d.name.to_lowercase(), community: d.community }).collect())
     }
 
     /// Those that could be made, and what went wrong with the rest.
     pub fn make(domains: &[String]) -> (Vec<Address>, Option<String>) {
+        post(domains.iter().map(|d| serde_json::json!({ "domain": d })))
+    }
+
+    /// Opens the inboxes of addresses that have a name already. One the service didn't know is made and receives from now on.
+    pub fn claim(emails: &[String]) -> (Vec<Address>, Option<String>) {
+        post(emails.iter().filter_map(|e| e.rsplit_once('@')).map(|(name, domain)| serde_json::json!({ "domain": domain, "localPart": name })))
+    }
+
+    fn post(bodies: impl Iterator<Item = serde_json::Value>) -> (Vec<Address>, Option<String>) {
         #[derive(Deserialize)]
         struct Made {
             email: String,
             token: String,
         }
-        let (agent, mut all) = (agent(), Vec::new());
-        for domain in domains {
-            let body = serde_json::json!({ "domain": domain }).to_string();
-            match take::<Made>(agent.post(format!("{SERVICE}/api/addresses")).header("Content-Type", "application/json").send(body)) {
+        let (agent, mut all, mut error) = (agent(), Vec::new(), None);
+        for body in bodies {
+            match take::<Made>(agent.post(format!("{SERVICE}/api/addresses")).header("Content-Type", "application/json").send(body.to_string())) {
                 Ok(m) => all.push(Address { email: m.email, token: m.token, made: now(), until: now() + WATCH, letters: Vec::new() }),
-                Err(e) => return (all, Some(e)),
+                Err(e) => error = Some(e),
             }
         }
-        (all, None)
+        (all, error)
     }
 
     pub fn look(tokens: &[String]) -> Vec<(String, Result<Vec<Letter>, String>)> {
@@ -440,7 +539,7 @@ mod real {
 /// Made-up answers for the preview in a browser.
 #[cfg(not(windows))]
 mod real {
-    use super::{Address, Book, Full, Letter, WATCH, now};
+    use super::{Address, Book, Domain, Full, Letter, WATCH, now};
 
     pub fn load() -> Result<Book, String> {
         Ok(Book::default())
@@ -448,8 +547,15 @@ mod real {
     pub fn save(_: &Book) -> Result<(), String> {
         Ok(())
     }
-    pub fn domains() -> Result<Vec<String>, String> {
-        Ok(["beligmail.id", "meitu.id", "capcutku.id", "shopeebot.com"].map(String::from).to_vec())
+    pub fn claim(emails: &[String]) -> (Vec<Address>, Option<String>) {
+        let (mut all, _) = make(emails);
+        for (a, email) in all.iter_mut().zip(emails) {
+            a.email = email.clone();
+        }
+        (all, None)
+    }
+    pub fn domains() -> Result<Vec<Domain>, String> {
+        Ok(["contoh.com", "contoh.id", "contoh.net"].map(|d| Domain { name: d.into(), community: false }).into())
     }
     pub fn make(domains: &[String]) -> (Vec<Address>, Option<String>) {
         let at = now();
@@ -472,7 +578,7 @@ mod real {
 
 #[cfg(test)]
 mod tests {
-    use super::{Address, Full, Letter, lines};
+    use super::{Address, Full, Letter, addresses_in, lines};
     #[cfg(windows)]
     use super::real;
 
@@ -494,6 +600,11 @@ mod tests {
     }
 
     #[test]
+    fn finds_addresses() {
+        assert_eq!(addresses_in("Satu@Beli.id|sandi@1\nsatu@beli.id dua.b@c.web.id, x+y@d.id."), ["satu@beli.id", "dua.b@c.web.id", "x+y@d.id"]);
+    }
+
+    #[test]
     fn reads_what_the_service_sends() {
         let l: Letter = serde_json::from_str(r#"{"id":"x","from":"A","subject":"B","receivedAt":5,"hasAttachments":false,"preview":"p","code":null}"#).unwrap();
         assert_eq!((l.at, l.code), (5, None));
@@ -510,8 +621,11 @@ mod tests {
     #[ignore]
     fn live_mail() {
         let domains = real::domains().unwrap();
-        let (made, error) = real::make(&domains[..1]);
+        let (made, error) = real::make(&[domains[0].name.clone()]);
         assert_eq!((made.len(), error), (1, None));
+        // asked for by name it is the same inbox
+        let (again, error) = real::claim(&[made[0].email.clone()]);
+        assert_eq!((&again[0].token, error), (&made[0].token, None));
         assert_eq!(real::look(&[made[0].token.clone()])[0].1, Ok(Vec::new()));
     }
 }
