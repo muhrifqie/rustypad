@@ -425,15 +425,6 @@ impl Workspace {
                         });
                     }
                 }
-                MailEvent::Read(letter) => {
-                    this.new_tab(window, cx);
-                    if let Some(tab) = this.active_tab(cx) {
-                        tab.update(cx, |t, cx| {
-                            t.rename("Email masuk".into(), cx);
-                            t.fill(letter.clone(), window, cx);
-                        });
-                    }
-                }
             }
             this.mail = None;
             this.focus_editor(window, cx);

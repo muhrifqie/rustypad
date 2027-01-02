@@ -51,7 +51,7 @@ Tulis `kopi 2 x 15.000` lalu tekan F9, hasilnya ditulis di belakangnya: `= 30.00
 
 ### Email OTP
 
-Tekan Ctrl+Alt+O untuk membuat sampai 10 email sementara sekaligus lewat [WaroengMail](https://waroengmail.com). Semuanya dipantau bersamaan selama 15 menit, dan kodenya muncul di baris masing-masing, juga saat jendelanya ditutup. Email di dalam teks juga bisa dicek: pilih atau klik kanan barisnya, lalu **Cek kode**. Inbox WaroengMail bisa dibaca siapa pun yang tahu alamatnya, jadi jangan dipakai untuk akun penting.
+Tekan Ctrl+Alt+O untuk membuat sampai 10 email sementara sekaligus lewat [WaroengMail](https://waroengmail.com). Semuanya dipantau bersamaan selama 15 menit, dan kodenya muncul di baris masing-masing, juga saat jendelanya ditutup. Email di dalam teks juga bisa dicek: pilih atau klik kanan barisnya, lalu **Cek kode**. Link verifikasi di isi email jadi tombol sendiri, dan **Buka email** membuka email lengkapnya di browser. Inbox WaroengMail bisa dibaca siapa pun yang tahu alamatnya, jadi jangan dipakai untuk akun penting.
 
 ### Perintah AI
 

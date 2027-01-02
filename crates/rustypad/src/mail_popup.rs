@@ -20,8 +20,6 @@ pub enum MailEvent {
     Close,
     /// Lines for the text in front.
     Write(String),
-    /// A letter to read, in a tab of its own.
-    Read(String),
 }
 
 pub struct MailPopup {
@@ -35,7 +33,6 @@ pub struct MailPopup {
     copied: Option<(String, Task<()>)>,
     /// The address, or with no name all of them, that one more click takes off the list.
     sure: Option<(Option<String>, Task<()>)>,
-    reading: Option<String>,
     _subs: [Subscription; 2],
 }
 
@@ -54,7 +51,7 @@ impl MailPopup {
         let subs = [cx.observe(&desk, |_, _, cx| cx.notify()), cx.observe_global::<Theme>(|_, cx| cx.notify())];
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        Self { focus, scroll: ScrollHandle::new(), menu_scroll: ScrollHandle::new(), desk, count: 1, menu: None, copied: None, sure: None, reading: None, _subs: subs }
+        Self { focus, scroll: ScrollHandle::new(), menu_scroll: ScrollHandle::new(), desk, count: 1, menu: None, copied: None, sure: None, _subs: subs }
     }
 
     fn later(cx: &mut Context<Self>, act: fn(&mut Self)) -> Task<()> {
@@ -80,30 +77,6 @@ impl MailPopup {
         } else {
             self.sure = Some((token, Self::later(cx, |this| this.sure = None)));
         }
-        cx.notify();
-    }
-
-    fn read(&mut self, token: String, id: String, cx: &mut Context<Self>) {
-        if self.reading.is_some() {
-            return;
-        }
-        self.reading = Some(token.clone());
-        let job = cx.background_executor().spawn(async move { mail::read(&token, &id) });
-        cx.spawn(async move |this, cx| {
-            let result = job.await;
-            let _ = this.update(cx, |this, cx| {
-                this.reading = None;
-                match result {
-                    Ok(full) => cx.emit(MailEvent::Read(full.plain())),
-                    Err(e) => this.desk.update(cx, |d, cx| {
-                        d.error = Some(e);
-                        cx.notify();
-                    }),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
         cx.notify();
     }
 
@@ -250,7 +223,7 @@ impl MailPopup {
             None if waiting => "Menunggu email…".into(),
             None => "Belum ada email. Sudah tidak dipantau.".into(),
         };
-        let (email, token) = (a.email.clone(), a.token.clone());
+        let (email, token, page) = (a.email.clone(), a.token.clone(), a.page());
         div()
             .flex()
             .flex_wrap()
@@ -262,7 +235,21 @@ impl MailPopup {
             .child(
                 div().flex_1().min_w(ui(210.)).child(div().truncate().font_weight(FontWeight::MEDIUM).child(a.email.clone())).child(
                     div().flex().items_center().gap(ui(6.)).text_size(ui(11.5)).text_color(p.text_secondary).when(waiting, |d| d.child(div().flex_none().size(ui(6.)).rounded_full().bg(p.accent))).child(div().min_w_0().truncate().child(news)),
-                ),
+                )
+            .when_some(a.link().map(str::to_string), |d, link| {
+                // (where it leads, for a letter can come from anyone)
+                let host = crate::smart::host(&link).to_string();
+                d.child(div().mt(ui(6.)).flex().child(
+                    float::button(("link", i), "", false, true, cx)
+                        .max_w_full()
+                        .gap(ui(6.))
+                        .border_color(p.accent)
+                        .text_color(p.accent)
+                        .child(icon(IconName::ExternalLink, ui(13.), p.accent))
+                        .child(div().min_w_0().truncate().child(format!("Verifikasi di {host}")))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&link))),
+                ))
+            }),
             )
             .when_some(a.code().map(str::to_string), |d, code| {
                 d.child(
@@ -276,11 +263,10 @@ impl MailPopup {
                 float::button(("copy", i), if just(&a.email) { "Tersalin" } else { "Salin email" }, false, true, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.copy(email.clone(), "Email", cx))),
             )
-            .when_some(best.map(|l| l.id.clone()), |d, id| {
-                let token = token.clone();
-                let label = if self.reading.as_ref() == Some(&token) { "Membuka…" } else { "Baca" };
-                d.child(float::button(("read", i), label, false, true, cx).on_click(cx.listener(move |this, _, _, cx| this.read(token.clone(), id.clone(), cx))))
-            })
+            .child(
+                float::button(("open", i), "Buka email", false, true, cx)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page))),
+            )
             .when(!waiting, |d| {
                 let token = token.clone();
                 d.child(float::button(("again", i), "Pantau lagi", false, true, cx).on_click(cx.listener(move |this, _, _, cx| {

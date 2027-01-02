@@ -17,6 +17,9 @@ pub const COUNTS: [usize; 5] = [1, 2, 3, 5, 10];
 pub const WATCH: u64 = 15 * 60_000;
 const EVERY: Duration = Duration::from_secs(4);
 const MOST: usize = 100;
+const SERVICE: &str = "https://waroengmail.com";
+/// Letters of an address whose text is looked through for a link, the newest.
+const SEARCHED: usize = 3;
 const LETTERS: usize = 20;
 /// Domains come and go: how old the list may be, and how soon to ask again after a failure.
 const FRESH: u64 = 10 * 60_000;
@@ -33,6 +36,9 @@ pub struct Letter {
     #[serde(rename = "receivedAt")]
     pub at: u64,
     pub code: Option<String>,
+    /// Where the letter wants a click, once its whole text was looked through.
+    pub link: Option<String>,
+    pub searched: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
@@ -60,11 +66,25 @@ impl Address {
         self.best()?.code.as_deref()
     }
 
+    pub fn link(&self) -> Option<&str> {
+        self.letters.iter().find_map(|l| l.link.as_deref())
+    }
+
+    /// The inbox on the service's page, with the letters as they were sent.
+    pub fn page(&self) -> String {
+        format!("{SERVICE}/{}", self.email)
+    }
+
     /// Takes in what the inbox holds and returns what wasn't known.
     fn receive(&mut self, mut got: Vec<Letter>) -> Vec<Letter> {
         got.sort_by_key(|l| std::cmp::Reverse(l.at));
         got.truncate(LETTERS);
         let new = got.iter().filter(|l| self.letters.iter().all(|k| k.id != l.id)).cloned().collect();
+        for letter in &mut got {
+            if let Some(known) = self.letters.iter_mut().find(|k| k.id == letter.id) {
+                (letter.link, letter.searched) = (known.link.take(), known.searched);
+            }
+        }
         self.letters = got;
         new
     }
@@ -101,49 +121,44 @@ pub fn addresses_in(text: &str) -> Vec<String> {
     all
 }
 
-/// A whole letter, to be read.
+/// A whole letter.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Full {
-    from: String,
-    subject: String,
     text_body: Option<String>,
     html_body: Option<String>,
 }
 
 impl Full {
-    /// As plain text, with the links that only the page had at the end.
-    pub fn plain(&self) -> String {
-        static GONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<(style|script|head)\b.*?</(style|script|head)\s*>").unwrap());
-        static BREAK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<(br|/p|/div|/tr|/h[1-6]|/li)\b[^>]*>").unwrap());
+    /// The link that verifies, activates or signs in: told by its words, never guessed.
+    pub fn link(&self) -> Option<String> {
+        static ANCHOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<a\b[^>]*?\bhref\s*=\s*["'](https?://[^"'\s]+)["'][^>]*>(.*?)</a\s*>"#).unwrap());
+        static ALT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\balt\s*=\s*["']([^"']*)"#).unwrap());
         static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
-        static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)href\s*=\s*["'](https?://[^"']+)["']"#).unwrap());
+        static PLAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"https?://[^\s<>"'\])]+"#).unwrap());
+        const VERIFY: [&str; 9] = ["verif", "confirm", "konfirmasi", "activat", "aktif", "aktivasi", "validat", "reset", "magic"];
+        // (a footer has these too)
+        const ENTER: [&str; 9] = ["sign in", "signin", "sign-in", "log in", "login", "masuk", "accept", "terima undangan", "invit"];
+        const OTHER: [&str; 12] = ["unsubscribe", "berhenti berlangganan", "privacy", "privasi", "terms", "ketentuan", "help", "bantuan", "support", "faq", "preferences", "apps.apple.com"];
+        let has = |text: &str, words: &[&str]| words.iter().any(|w| text.contains(w));
         let html = self.html_body.as_deref().unwrap_or_default();
-        let body = match self.text_body.as_deref().filter(|t| !t.trim().is_empty()) {
-            Some(text) => text.to_string(),
-            None => {
-                let text = GONE.replace_all(html, "");
-                let text = text.replace(['\r', '\n'], " ");
-                unescape(&TAG.replace_all(&BREAK.replace_all(&text, "\n"), ""))
+        let anchors = ANCHOR.captures_iter(html).map(|c| {
+            let alt = ALT.captures_iter(&c[2]).map(|a| a[1].to_string()).collect::<Vec<_>>().join(" ");
+            (unescape(&c[1]), format!("{} {alt}", TAG.replace_all(&c[2], " ")).to_lowercase())
+        });
+        let plain = PLAIN.find_iter(self.text_body.as_deref().unwrap_or_default()).map(|m| (m.as_str().trim_end_matches(['.', ',']).to_string(), String::new()));
+        let mut best: Option<(u8, String)> = None;
+        for (url, words) in anchors.chain(plain) {
+            let path = url.to_lowercase();
+            if has(&words, &OTHER) || (words.trim().is_empty() && has(&path, &OTHER)) {
+                continue;
             }
-        };
-        let mut lines: Vec<&str> = Vec::new();
-        for line in body.lines().map(str::trim) {
-            if !line.is_empty() || lines.last().is_some_and(|l| !l.is_empty()) {
-                lines.push(line);
-            }
-        }
-        let mut out = format!("{}\nDari: {}\n\n{}", self.subject, self.from, lines.join("\n").trim_end());
-        let mut links: Vec<String> = Vec::new();
-        for link in LINK.captures_iter(html).map(|c| unescape(&c[1])) {
-            if !links.contains(&link) && !out.contains(&link) && links.len() < 15 {
-                links.push(link);
+            let score = [(&words, &VERIFY), (&path, &VERIFY), (&words, &ENTER), (&path, &ENTER)].iter().fold(0, |sum, (text, wanted)| 2 * sum + u8::from(has(text, &wanted[..])));
+            if score > best.as_ref().map_or(0, |(s, _)| *s) {
+                best = Some((score, url));
             }
         }
-        if !links.is_empty() {
-            out += &format!("\n\nTautan:\n{}", links.join("\n"));
-        }
-        out + "\n"
+        best.map(|(_, url)| url)
     }
 }
 
@@ -386,6 +401,33 @@ impl Desk {
             }
             cx.notify();
         });
+        Self::search(this, cx).await;
+    }
+
+    /// Looks through the new letters for what has to be clicked.
+    async fn search(this: &WeakEntity<Self>, cx: &mut AsyncApp) {
+        let wanted = this.read_with(cx, |this, _| {
+            let of = |a: &Address| a.letters.iter().take(SEARCHED).filter(|l| !l.searched).map(|l| (a.token.clone(), l.id.clone())).collect::<Vec<_>>();
+            this.book.addresses.iter().flat_map(of).take(AT_ONCE).collect::<Vec<_>>()
+        });
+        let Ok(wanted) = wanted else { return };
+        if wanted.is_empty() {
+            return;
+        }
+        let job = cx.background_executor().spawn(async move {
+            wanted.into_iter().filter_map(|(token, id)| real::read(&token, &id).ok().map(|full| (token, id, full.link()))).collect::<Vec<_>>()
+        });
+        let found = job.await;
+        let _ = this.update(cx, |this, cx| {
+            for (token, id, link) in found {
+                let letters = this.book.addresses.iter_mut().filter(|a| a.token == token).flat_map(|a| &mut a.letters);
+                for letter in letters.filter(|l| l.id == id) {
+                    (letter.link, letter.searched) = (link.clone(), true);
+                }
+            }
+            this.keep();
+            cx.notify();
+        });
     }
 
     fn arrived(&mut self, fresh: &[(String, Letter)], cx: &mut Context<Self>) {
@@ -403,10 +445,6 @@ impl Desk {
     }
 }
 
-pub fn read(token: &str, id: &str) -> Result<Full, String> {
-    real::read(token, id)
-}
-
 #[cfg(windows)]
 mod real {
     use std::path::PathBuf;
@@ -415,10 +453,8 @@ mod real {
     use serde::Deserialize;
     use serde::de::DeserializeOwned;
 
-    use super::{Address, Book, Domain, Full, Letter, WATCH, now};
+    use super::{Address, Book, Domain, Full, Letter, SERVICE, WATCH, now};
     use crate::share::{Way, guard};
-
-    const SERVICE: &str = "https://waroengmail.com";
 
     fn file() -> PathBuf {
         inal_ui::paths::data_dir().join("email.dat")
@@ -567,12 +603,12 @@ mod real {
             let (made, i) = token.split_once('-')?;
             let (made, i): (u64, u64) = (made.parse().ok()?, i.parse().ok()?);
             let at = made + 6_000 * (i + 1);
-            (now() > at).then(|| Letter { id: token.clone(), from: "CapCut <noreply@contoh.com>".into(), subject: "Kode verifikasi kamu".into(), at, code: (i != 1).then(|| (made % 900_000 + 100_000).to_string()) })
+            (now() > at).then(|| Letter { id: token.clone(), from: "CapCut <noreply@contoh.com>".into(), subject: "Kode verifikasi kamu".into(), at, code: (i != 1).then(|| (made % 900_000 + 100_000).to_string()), ..Letter::default() })
         };
         tokens.iter().map(|t| (t.clone(), Ok(letter(t).into_iter().collect()))).collect()
     }
     pub fn read(_: &str, _: &str) -> Result<Full, String> {
-        Ok(Full { from: "CapCut".into(), subject: "Aktifkan akun".into(), html_body: Some("<p>Klik untuk aktif</p><a href=\"https://contoh.com/a\">Aktif</a>".into()), text_body: None })
+        Ok(Full { html_body: Some("<a href=\"https://contoh.com/verify?a=1\">Verifikasi email</a>".into()), text_body: None })
     }
 }
 
@@ -608,11 +644,28 @@ mod tests {
     fn reads_what_the_service_sends() {
         let l: Letter = serde_json::from_str(r#"{"id":"x","from":"A","subject":"B","receivedAt":5,"hasAttachments":false,"preview":"p","code":null}"#).unwrap();
         assert_eq!((l.at, l.code), (5, None));
-        let f: Full = serde_json::from_str(
-            r#"{"from":"A","subject":"B","textBody":"","htmlBody":"<head><title>x</title></head><header>Hai</header><p>Satu&amp;dua</p><style>p{}</style><a href=\"https://a.b/c?d=1&amp;e=2\">Buka</a>"}"#,
-        )
-        .unwrap();
-        assert_eq!(f.plain(), "B\nDari: A\n\nHaiSatu&dua\nBuka\n\nTautan:\nhttps://a.b/c?d=1&e=2\n");
+    }
+
+    #[test]
+    fn finds_the_link_to_click() {
+        let html = |html: &str| Full { html_body: Some(html.into()), text_body: None }.link();
+        let page = r#"<a href="https://a.id/"><img alt="Logo"></a><a href="https://a.id/help/login">Bantuan</a>
+            <a class="b" href='https://click.a.id/x?u=1&amp;v=2'><b>Verifikasi
+            email</b></a><a href="https://a.id/login">Masuk</a><a href="https://a.id/unsubscribe?confirm=1">Unsubscribe</a>"#;
+        assert_eq!(html(page).as_deref(), Some("https://click.a.id/x?u=1&v=2"));
+        assert_eq!(html(r#"<a href="https://a.id/promo">Lihat promo</a>"#), None);
+        assert_eq!(html(r#"<a href="javascript:verify()">Verify</a>"#), None);
+        let text = Full { html_body: None, text_body: Some("Buka https://a.id/promo lalu https://a.id/verify?t=9.".into()) };
+        assert_eq!(text.link().as_deref(), Some("https://a.id/verify?t=9"));
+    }
+
+    #[test]
+    fn a_link_stays_with_its_letter() {
+        let mut a = Address::default();
+        a.receive(vec![letter("1", 10, None)]);
+        (a.letters[0].link, a.letters[0].searched) = (Some("https://a.id/v".into()), true);
+        a.receive(vec![letter("2", 20, Some("2222")), letter("1", 10, None)]);
+        assert_eq!((a.link(), a.letters[1].searched, a.letters[0].searched), (Some("https://a.id/v"), true, false));
     }
 
     /// The real service: makes an address and looks into it.
